@@ -311,24 +311,28 @@ class PexelsDownloader:
         timeout: int = 60
     ) -> bool:
         """
-        Скачивает видеофайл MP4 потоком по прямому URL.
+        Скачивает видеофайл MP4 потоком по прямому URL с корректным Referer и авто-повтором.
         """
-        try:
-            dest_path.parent.mkdir(parents=True, exist_ok=True)
-            sess = self._get_session()
-            resp = sess.get(url, stream=True, timeout=timeout)
-            if resp.status_code == 200:
-                with open(dest_path, "wb") as f:
-                    for chunk in resp.iter_content(chunk_size=65536):
-                        if chunk:
-                            f.write(chunk)
-                return dest_path.exists() and dest_path.stat().st_size > 10000
-            else:
-                logger.warning(f"[PexelsDownloader] Ошибка скачивания {url}: HTTP {resp.status_code}")
-                return False
-        except Exception as e:
-            logger.error(f"[PexelsDownloader] Исключение при скачивании {url}: {e}")
-            return False
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        headers = {}
+        if "mixkit.co" in url:
+            headers["referer"] = "https://mixkit.co/"
+        for attempt in range(2):
+            try:
+                sess = self._get_session()
+                resp = sess.get(url, headers=headers, stream=True, timeout=timeout)
+                if resp.status_code == 200:
+                    with open(dest_path, "wb") as f:
+                        for chunk in resp.iter_content(chunk_size=65536):
+                            if chunk:
+                                f.write(chunk)
+                    if dest_path.exists() and dest_path.stat().st_size > 10000:
+                        return True
+                else:
+                    logger.warning(f"[PexelsDownloader] Ошибка скачивания {url}: HTTP {resp.status_code}")
+            except Exception as e:
+                logger.warning(f"[PexelsDownloader] Попытка {attempt+1} скачивания {url} не удалась: {e}")
+        return False
 
     def fetch_image_bytes(self, url: str) -> Optional[bytes]:
         """
