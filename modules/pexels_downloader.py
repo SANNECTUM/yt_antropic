@@ -241,11 +241,68 @@ class PexelsDownloader:
                 if len(results) >= limit:
                     break
 
-            return results
+            if results:
+                return results
 
         except Exception as e:
-            logger.error(f"[PexelsDownloader] Ошибка поиска для '{clean_q}': {e}")
-            return []
+            logger.warning(f"[PexelsDownloader] Pexels недоступен для '{clean_q}' ({e}), переключение на Mixkit HD видео...")
+
+        # 4. Безотказный резерв: бесплатные 720p/1080p MP4 видео с Mixkit (Envato) БЕЗ водяных знаков и БЕЗ VPN!
+        return self.search_mixkit_videos(search_q, limit=limit)
+
+    def search_mixkit_videos(self, query: str, limit: int = 8) -> List[Dict[str, Any]]:
+        """
+        Ищет бесплатные стоковые HD-видео (MP4 без водяных знаков) на Mixkit (Envato).
+        Работает напрямую из РФ без VPN и без API-ключей.
+        """
+        clean_q = re.sub(r"[^a-zA-Z0-9\s-]", "", query.lower()).strip()
+        words = [w for w in clean_q.split() if len(w) > 2]
+        slugs_to_try = []
+        if words:
+            slugs_to_try.append("-".join(words[:3]))
+            if len(words) > 1:
+                slugs_to_try.append("-".join(words[:2]))
+            for w in words:
+                if w not in slugs_to_try:
+                    slugs_to_try.append(w)
+        if not slugs_to_try:
+            slugs_to_try = ["office", "thinking", "city"]
+
+        sess = self._get_session()
+        found_by_id: Dict[str, Dict[str, Any]] = {}
+
+        for slug in slugs_to_try:
+            if len(found_by_id) >= limit:
+                break
+            try:
+                url = f"https://mixkit.co/free-stock-video/{slug}/"
+                resp = sess.get(url, timeout=10)
+                if resp.status_code != 200 or len(resp.text) < 2000:
+                    continue
+
+                # Извлекаем все MP4 ссылки с assets.mixkit.co/videos/<id>/<id>-720.mp4 или -1080.mp4
+                raw_mp4s = re.findall(r"https://assets\.mixkit\.co/videos/(\d+)/\1-(720|1080|360)\.mp4", resp.text)
+                for vid_id, res_str in raw_mp4s:
+                    if res_str == "360":
+                        continue
+                    mp4_url = f"https://assets.mixkit.co/videos/{vid_id}/{vid_id}-{res_str}.mp4"
+                    # Предпочитаем 720p (быстрее качается и легче монтируется), либо 1080p
+                    if vid_id not in found_by_id or (res_str == "720" and found_by_id[vid_id]["width"] != 1280):
+                        found_by_id[vid_id] = {
+                            "id": f"mixkit_{vid_id}",
+                            "title": f"{slug.replace('-', ' ').title()} (Mixkit HD #{vid_id})",
+                            "duration": 15,
+                            "width": 1280 if res_str == "720" else 1920,
+                            "preview_url": f"https://assets.mixkit.co/videos/{vid_id}/{vid_id}-thumb-720-0.jpg",
+                            "download_url": mp4_url,
+                        }
+                    if len(found_by_id) >= limit * 2:
+                        break
+            except Exception as e:
+                logger.debug(f"[Mixkit] Ошибка поиска для '{slug}': {e}")
+                continue
+
+        return list(found_by_id.values())[:limit]
 
     def download_video_file(
         self,
