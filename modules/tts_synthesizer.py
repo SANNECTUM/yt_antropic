@@ -213,13 +213,17 @@ class TTSSynthesizer:
                     connect_timeout=15,
                     receive_timeout=45
                 )
-                audio_bytes = bytearray()
-                async for message in communicate.stream():
-                    if message["type"] == "audio":
-                        audio_bytes.extend(message["data"])
+                async def _read_stream() -> bytes:
+                    buf = bytearray()
+                    async for message in communicate.stream():
+                        if message["type"] == "audio":
+                            buf.extend(message["data"])
+                    return bytes(buf)
+
+                audio_bytes = await asyncio.wait_for(_read_stream(), timeout=50.0)
 
                 if len(audio_bytes) > 0:
-                    return bytes(audio_bytes)
+                    return audio_bytes
                 else:
                     raise RuntimeError("Сервер не вернул аудиоданные (0 байт).")
             except Exception as e:
