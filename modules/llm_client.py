@@ -66,37 +66,52 @@ class GeminiClient:
 
         gen_config = genai_types.GenerateContentConfig(**config_params) if config_params else None
 
+        import time
         last_error = None
         for model in self.ordered_models:
-            try:
-                response = self.client.models.generate_content(
-                    model=model,
-                    contents=prompt,
-                    config=gen_config
-                )
-                if response:
-                    if response.text:
-                        return response.text
-                    # Проверяем, не заблокирован ли контент фильтрами безопасности Google
-                    block_reason = getattr(getattr(response, "prompt_feedback", None), "block_reason", None)
-                    if block_reason:
-                        raise ValueError(
-                            f"Контент заблокирован фильтрами безопасности Google Gemini ({block_reason}). "
-                            f"Смягчите формулировки в исходных материалах."
-                        )
-            except Exception as e:
-                last_error = e
-                err_msg = str(e)
-                # Если 404, 503, 429 или таймаут — моментально пробуем следующую модель
-                if any(code in err_msg for code in ["503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "demand", "404", "NOT_FOUND", "timed out", "Timeout"]):
-                    continue
-                elif "location is not supported" in err_msg.lower() or "failed_precondition" in err_msg.lower():
-                    raise RuntimeError(
-                        "❌ Ошибка региона Google AI Studio: 'User location is not supported'.\n"
-                        "Для доступа к Gemini API из вашего региона включите системный VPN или добавьте HTTPS_PROXY в файл .env."
+            for attempt in range(3):
+                try:
+                    response = self.client.models.generate_content(
+                        model=model,
+                        contents=prompt,
+                        config=gen_config
                     )
-                else:
-                    raise e
+                    if response:
+                        if response.text:
+                            return response.text
+                        # Проверяем, не заблокирован ли контент фильтрами безопасности Google
+                        block_reason = getattr(getattr(response, "prompt_feedback", None), "block_reason", None)
+                        if block_reason:
+                            raise ValueError(
+                                f"Контент заблокирован фильтрами безопасности Google Gemini ({block_reason}). "
+                                f"Смягчите формулировки в исходных материалах."
+                            )
+                except Exception as e:
+                    last_error = e
+                    err_msg = str(e)
+                    err_low = err_msg.lower()
+                    if "location is not supported" in err_low or "failed_precondition" in err_low:
+                        raise RuntimeError(
+                            "❌ Ошибка региона Google AI Studio: 'User location is not supported'.\n"
+                            "👉 Включите VPN или локальный прокси (xray/v2ray на порту 10808)."
+                        )
+                    # Временные сетевые обрывы (Server disconnected, RemoteProtocolError, таймауты) — переподключаем клиент и повторяем
+                    if any(k in err_low for k in ["server disconnected", "remoteprotocol", "connection", "reset", "readerror", "eof", "timed out", "timeout", "500", "502", "503", "504", "unavailable"]):
+                        if attempt < 2:
+                            try:
+                                self.client = genai.Client(
+                                    api_key=config.GEMINI_API_KEY,
+                                    http_options={"httpx_client": _make_http_client()}
+                                )
+                            except Exception:
+                                pass
+                            time.sleep(2.0 * (attempt + 1))
+                            continue
+                        break  # переходим к следующей модели
+                    # Если 404 или 429 — сразу пробуем следующую модель
+                    if any(code in err_msg for code in ["429", "RESOURCE_EXHAUSTED", "demand", "404", "NOT_FOUND"]):
+                        break
+                    raise last_error
 
         if last_error:
             raise last_error
