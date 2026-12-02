@@ -258,7 +258,17 @@ class VideoPipelineRunner:
                     p = 0.28 + 0.16 * (cur / tot)
                     progress_callback(p, f"Озвучка: блок {cur}/{tot}...")
 
-            tts.synthesize_to_file(clean_voiceover, audio_path, progress_callback=on_tts_prog)
+            try:
+                tts.synthesize_to_file(clean_voiceover, audio_path, progress_callback=on_tts_prog)
+            except Exception as tts_err:
+                from modules.coqui_tts_client import CoquiTTSClient
+                if tts_engine != "coqui" and CoquiTTSClient().is_running():
+                    if progress_callback:
+                        progress_callback(0.28, "⚠️ Облачный TTS недоступен — автоматическое переключение на локальный F5-TTS (RTX 4060 Ti)...")
+                    tts_fallback = TTSSynthesizer(voice="milo_confident_narrator.wav", engine="coqui", concurrency=1)
+                    tts_fallback.synthesize_to_file(clean_voiceover, audio_path, progress_callback=on_tts_prog)
+                else:
+                    raise tts_err
             from modules.audio_aligner import get_audio_duration
             audio_dur = get_audio_duration(audio_path)
             if audio_dur <= 0:
