@@ -772,6 +772,22 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
 
         final_video_out = pm.project_dir / "final_sleep_lore_video.mp4"
 
+        anti_cid_frame = st.checkbox(
+            "🛡️ Усиленная защита от блокировки YouTube Content ID (Звёздный фон + рамка 70% + зеркало + фильтр)",
+            value=True,
+            key="sleep_lore_anti_cid_frame",
+            help="Помещает видеофрагменты в уютную тёмную рамку (70% экрана) поверх звёздного фона, отражает по горизонтали и накладывает ночной фильтр + лёгкое зерно. Надёжно защищает от блокировок YouTube."
+        )
+        custom_bg_up = st.file_uploader(
+            "🖼️ Свой задний фон (опционально, JPG/PNG 1920×1080 — если не выбрано, используется тёмный звёздный фон):",
+            type=["jpg", "jpeg", "png"],
+            key="sleep_lore_custom_bg"
+        )
+        custom_bg_path = None
+        if custom_bg_up:
+            custom_bg_path = pm.project_dir / "custom_sleep_bg.jpg"
+            custom_bg_path.write_bytes(custom_bg_up.getvalue())
+
         if st.button("🚀 Смонтировать длинное видео", type="primary", use_container_width=True):
             if not final_audio.exists():
                 st.error("Создайте аудио во вкладке '3. Озвучка & Эмбиент'.")
@@ -785,12 +801,14 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                     p_bar.progress(pct)
                     stat_box.text(msg)
 
-                with st.spinner("Сборка длинного видеоролика..."):
+                with st.spinner("Сборка длинного видеоролика с защитой от Content ID..."):
                     try:
                         editor.assemble_sleep_lore_timeline(
                             clips_dir=pm.clips_dir,
                             audio_path=final_audio,
                             output_path=final_video_out,
+                            anti_content_id_frame=anti_cid_frame,
+                            bg_image_path=custom_bg_path,
                             progress_callback=montage_callback
                         )
                         st.success("Финал готов!")

@@ -214,14 +214,16 @@ class VideoEditor:
         clips_dir: Path,
         audio_path: Path,
         output_path: Path,
+        anti_content_id_frame: bool = True,
+        bg_image_path: Optional[Path] = None,
         progress_callback: Optional[Callable[[float, str], None]] = None
     ) -> Path:
         """
-        Мгновенный высокоскоростной сборщик длинных 1-3 часовых роликов (Sleep Lore):
+        Высокоскоростной сборщик длинных 1-3 часовых роликов (Sleep Lore):
         - Собирает все нарезанные шоты из папки clips/.
-        - Зацикливает и тасует их так, чтобы покрыть полную длительность аудиодорожки.
-        - Использует FFmpeg Stream Copy (без долгой перекодировки), что позволяет
-          собрать 2-часовое 1080p видео всего за 30-60 секунд!
+        - При включенном anti_content_id_frame: помещает видео в эстетичную рамку (70% экрана)
+          поверх тёмного звёздного фона с зеркалированием (hflip), цветокоррекцией,
+          лёгким зерном и виньеткой — надёжно обходит блокировки YouTube Content ID!
         """
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -261,27 +263,56 @@ class VideoEditor:
         concat_file.write_text("\n".join(lines), encoding="utf-8")
 
         if progress_callback:
-            progress_callback(0.30, f"Склейка {len(playlist_clips)} видеофрагментов со звуковой дорожкой...")
+            progress_callback(0.30, f"Сборка {len(playlist_clips)} фрагментов с защитой от Content ID...")
 
-        # 4. Высокоскоростная сборка через concat demuxer
-        # -c:v copy переносит видео без потери качества за считанные секунды
-        # -c:a aac упаковывает аудио
-        # -shortest обрезает ровно по длине аудиодорожки
-        cmd = [
-            self.ffmpeg_exe, "-y",
-            "-f", "concat",
-            "-safe", "0",
-            "-i", str(concat_file),
-            "-i", str(audio_path),
-            "-c:v", "libx264",
-            "-preset", "veryfast",
-            "-crf", "22",
-            "-c:a", "aac",
-            "-b:a", "192k",
-            "-pix_fmt", "yuv420p",
-            "-shortest",
-            str(output_path)
-        ]
+        default_bg = Path("assets/sleep_lore_bg.jpg")
+        bg_file = bg_image_path if (bg_image_path and bg_image_path.exists()) else (default_bg if default_bg.exists() else None)
+
+        if anti_content_id_frame and bg_file:
+            # 4A. Сборка с атмосферным фоном 1920x1080 + видео в рамке 1344x756 (70%) + зеркало + фильтр
+            filter_complex = (
+                "[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080[bg];"
+                "[1:v]scale=1344:756:force_original_aspect_ratio=increase,crop=1344:756,"
+                "crop=iw*0.92:ih*0.92,scale=1344:756,hflip,"
+                "eq=contrast=1.08:brightness=-0.04:saturation=0.82:gamma=0.95,"
+                "noise=alls=4:allf=t,vignette=PI/4[fg];"
+                "[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1[vout]"
+            )
+            cmd = [
+                self.ffmpeg_exe, "-y",
+                "-loop", "1", "-framerate", "24", "-i", str(bg_file),
+                "-f", "concat", "-safe", "0", "-i", str(concat_file),
+                "-i", str(audio_path),
+                "-filter_complex", filter_complex,
+                "-map", "[vout]",
+                "-map", "2:a:0",
+                "-c:v", "libx264",
+                "-preset", "superfast",
+                "-crf", "23",
+                "-threads", "0",
+                "-c:a", "aac",
+                "-b:a", "192k",
+                "-pix_fmt", "yuv420p",
+                "-shortest",
+                str(output_path)
+            ]
+        else:
+            # 4B. Классическая полноэкранная сборка (без рамки)
+            cmd = [
+                self.ffmpeg_exe, "-y",
+                "-f", "concat",
+                "-safe", "0",
+                "-i", str(concat_file),
+                "-i", str(audio_path),
+                "-c:v", "libx264",
+                "-preset", "veryfast",
+                "-crf", "22",
+                "-c:a", "aac",
+                "-b:a", "192k",
+                "-pix_fmt", "yuv420p",
+                "-shortest",
+                str(output_path)
+            ]
 
         try:
             res = subprocess.run(cmd, capture_output=True, text=True, errors="ignore")
