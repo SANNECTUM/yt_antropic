@@ -118,14 +118,21 @@ class CoquiTTSClient:
         output_path: Path,
         voice_sample_name: Optional[str] = None,
         language: str = "ru",
+        speed: float = 1.0,
+        resume_cache: bool = True,
         progress_callback: Optional[Callable[[int, int, str], None]] = None
     ) -> Path:
         """
-        Синтезирует речь через локальный сервер XTTS на RTX 4060 Ti.
-        Разбивает текст на блоки, отправляет на GPU и объединяет в итоговый аудиофайл.
+        Синтезирует речь через локальный сервер XTTS / F5-TTS на RTX 4060 Ti.
+        Поддерживает регулировку темпа (speed) и докачку с последнего готового фрагмента
+        (resume_cache=True), чтобы на длинных 1-2 часовых историях прогресс никогда не терялся.
         """
+        import hashlib
+        from modules.tts_synthesizer import TTSSynthesizer
+
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        chunks = self.split_text_for_xtts(text)
+        clean_narration = TTSSynthesizer.clean_voiceover_text(text)
+        chunks = self.split_text_for_xtts(clean_narration if clean_narration.strip() else text)
         total_chunks = len(chunks)
 
         if not chunks:
@@ -150,45 +157,70 @@ class CoquiTTSClient:
             except ImportError:
                 raise RuntimeError(
                     "Локальный сервер Coqui XTTS не запущен (http://127.0.0.1:8020).\n"
-                    "Для запуска на видеокарте RTX 4060 Ti выполните: start_xtts.bat\n"
-                    "Или переключитесь на бесплатный '⚡ Microsoft Edge TTS' в настройках."
+                    "Для запуска на видеокарте RTX 4060 Ti выполните: start_xtts.bat"
                 )
 
-        temp_dir = output_path.parent / "_temp_xtts"
+        temp_dir = output_path.parent / f"_xtts_parts_{output_path.stem}"
         temp_dir.mkdir(parents=True, exist_ok=True)
         part_files: List[Path] = []
+        voice_id = voice_file.name if voice_file else "default"
 
+        # Освобождаем VRAM у соседнего VoxCPM 2 (если он был активен на 8 GB GPU)
         try:
-            for idx, chunk in enumerate(chunks):
+            from modules.voxcpm_client import VoxCPMClient
+            VoxCPMClient().unload_vram()
+        except Exception:
+            pass
+
+        for idx, chunk in enumerate(chunks):
+            chunk_sig = hashlib.md5(f"{voice_id}|{language}|{speed:.2f}|{chunk}".encode("utf-8")).hexdigest()[:12]
+            part_file = temp_dir / f"part_{idx:04d}_{chunk_sig}.wav"
+
+            if resume_cache and part_file.exists() and part_file.stat().st_size > 1000:
                 if progress_callback:
-                    progress_callback(idx + 1, total_chunks, f"XTTS (RTX 4060 Ti): фрагмент {idx+1}/{total_chunks}...")
+                    progress_callback(idx + 1, total_chunks, f"Кэш GPU [{idx+1}/{total_chunks}]: {chunk[:38]}...")
+                part_files.append(part_file)
+                continue
 
-                payload = {
-                    "text": chunk,
-                    "language": language,
-                    "voice": voice_file.name if voice_file else "default",
-                }
-                data_bytes = json.dumps(payload).encode("utf-8")
-                req = urllib.request.Request(
-                    f"{self.base_url}/synthesize",
-                    data=data_bytes,
-                    headers={"Content-Type": "application/json", "User-Agent": "CoquiClient"}
-                )
+            if progress_callback:
+                progress_callback(idx + 1, total_chunks, f"XTTS GPU [{idx+1}/{total_chunks}]: {chunk[:38]}...")
 
-                part_file = temp_dir / f"part_{idx:04d}.wav"
-                with urllib.request.urlopen(req, timeout=120) as resp:
-                    resp_data = json.loads(resp.read().decode("utf-8"))
-                    audio_b64 = resp_data.get("audio_base64", "")
-                    if audio_b64:
-                        part_file.write_bytes(base64.b64decode(audio_b64))
-                        part_files.append(part_file)
+            payload = {
+                "text": chunk,
+                "language": language,
+                "voice": voice_id,
+                "speed": float(speed),
+            }
+            data_bytes = json.dumps(payload).encode("utf-8")
 
-            # Склейка через FFmpeg с естественной микропаузой
-            self._concat_audio_parts(part_files, output_path)
+            last_err = None
+            for attempt in range(2):
+                try:
+                    req = urllib.request.Request(
+                        f"{self.base_url}/synthesize",
+                        data=data_bytes,
+                        headers={"Content-Type": "application/json", "User-Agent": "CoquiClient"}
+                    )
+                    with urllib.request.urlopen(req, timeout=180) as resp:
+                        resp_data = json.loads(resp.read().decode("utf-8"))
+                        audio_b64 = resp_data.get("audio_base64", "")
+                        if audio_b64:
+                            part_file.write_bytes(base64.b64decode(audio_b64))
+                            part_files.append(part_file)
+                            last_err = None
+                            break
+                except Exception as e:
+                    last_err = e
 
-        finally:
-            # Очистка временных частей
-            for pf in part_files:
+            if last_err is not None:
+                raise RuntimeError(f"Ошибка синтеза на фрагменте {idx+1}/{total_chunks} (прогресс сохранен, можно продолжить): {last_err}")
+
+        # Склейка через FFmpeg со студийным мастерингом
+        self._concat_audio_parts(part_files, output_path)
+
+        # Очищаем временный кэш только после успешной сборки итогового файла
+        if output_path.exists() and output_path.stat().st_size > 1000:
+            for pf in temp_dir.glob("*.wav"):
                 try:
                     pf.unlink(missing_ok=True)
                 except Exception:
@@ -197,8 +229,7 @@ class CoquiTTSClient:
                 temp_dir.rmdir()
             except Exception:
                 pass
-
-        if not output_path.exists() or output_path.stat().st_size < 1000:
+        else:
             raise RuntimeError("Не удалось собрать итоговый аудиофайл озвучки.")
 
         return output_path
@@ -278,22 +309,21 @@ class CoquiTTSClient:
             "-i", str(concat_list),
         ]
         if studio_mastering:
-            # Стабильный студийный мастеринг для роликов любой длины (от 15 сек до 2 часов):
-            # Без 1-проходного loudnorm (который замыливает звук на длинных 40+ мин дорожках).
-            # 1) лёгкий шумодав nr=6 (убирает шипение, сохраняет резкость голоса)
-            # 2) highpass=90 + lowpass=11500 — чистый низ и срез ультравысокого песка
-            # 3) -2.5 dB @ 300Hz (убирает бубнёж), +1.5 dB @ 2.8kHz (чёткость речи), -2.5 dB @ 6.8kHz (мягкие с/ш)
-            # 4) гейт тишины + ровный компрессор + пиковый лимитер (одинаковая чёткость на всей длине видео)
+            # Мягкий бархатный мастеринг для «Историй на ночь» (Sleep Lore):
+            # 1) лёгкий шумодав nr=6 + тёплый срез низа (70 Гц) и мягкий верх (9 кГц — убирает резкость, не даёт проснуться)
+            # 2) +2.0 dB @ 160Hz (мягкая грудная теплота), -2.0 dB @ 320Hz (без бубнежа), -1.5 dB @ 3kHz (убирает резкость), -3.5 dB @ 6.5kHz (шёлковые с/ш)
+            # 3) плавный мягкий компрессор (attack=25ms, release=250ms) + деликатный лимитер — ровный убаюкивающий звук без скачков громкости
             af_chain = (
                 "afftdn=nf=-38:nr=6:nt=w,"
-                "highpass=f=90,"
-                "lowpass=f=11500,"
-                "equalizer=f=300:t=q:w=1.2:g=-2.5,"
-                "equalizer=f=2800:t=q:w=1.5:g=1.5,"
-                "equalizer=f=6800:t=q:w=1.8:g=-2.5,"
-                "agate=threshold=0.010:ratio=2.2:attack=10:release=140,"
-                "acompressor=threshold=-18dB:ratio=2.5:attack=12:release=140:makeup=3.0,"
-                "alimiter=limit=0.95:attack=5:release=50"
+                "highpass=f=70,"
+                "lowpass=f=9000,"
+                "equalizer=f=160:t=q:w=1.2:g=2.0,"
+                "equalizer=f=320:t=q:w=1.2:g=-2.0,"
+                "equalizer=f=3000:t=q:w=1.4:g=-1.5,"
+                "equalizer=f=6500:t=q:w=1.8:g=-3.5,"
+                "agate=threshold=0.008:ratio=2.0:attack=15:release=180,"
+                "acompressor=threshold=-20dB:ratio=1.8:attack=25:release=250:makeup=1.5,"
+                "alimiter=limit=0.92:attack=8:release=80"
             )
             cmd.extend(["-af", af_chain])
 
