@@ -1,0 +1,1091 @@
+import os
+import json
+import random
+from pathlib import Path
+from typing import Optional, List, Dict, Any
+import streamlit as st
+import config
+from modules.project_manager import ProjectManager
+from modules.llm_client import GeminiClient
+from modules.lore_script_generator import LoreScriptGenerator
+from modules.scene_chopper import SceneChopper
+from modules.tts_synthesizer import TTSSynthesizer
+from modules.ambient_mixer import AmbientMixer
+from modules.video_editor import VideoEditor
+
+
+def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
+    """
+    Выделенный интерфейс для создания длинных усыпляющих видео (1-3 часа):
+    'Засыпай под полную историю Средиземья / Первая эпоха / Сильмариллион'.
+    """
+    st.markdown("## 🌙 Длинные истории на ночь (Sleep Lore • 1–3 часа)")
+    st.caption("Глубокий мифологический эпос (Google Gemini) • Нарезка фильмов (Scene Chopper) • Усыпляющая озвучка + Эмбиент костра • Защита от YouTube Content ID")
+
+    # Создаем 6 основных вкладок
+    tab_script, tab_chopper, tab_tts, tab_montage, tab_thumbs, tab_files = st.tabs([
+        "📜 1. Сценарий эпоса (1–2 часа)",
+        "🎬 2. Нарезка фильмов (Scene Chopper)",
+        "🎙️ 3. Озвучка & Эмбиент костра",
+        "🎞️ 4. Сборка видео (Анти-Content ID)",
+        "🖼️ 5. Обложки (Лор для сна)",
+        "📂 6. Файлы проекта"
+    ])
+
+    # =========================================================================
+    # ВКЛАДКА 1: СЦЕНАРИЙ ЭПОСА
+    # =========================================================================
+    with tab_script:
+        st.subheader("📜 1. Генерация масштабного усыпляющего эпоса")
+        st.caption("Создание плавного, медитативного повествования по главам. Каждая глава пишется глубоким литературным языком без резких фраз и кликбейта.")
+
+        c_preset, c_ch_count = st.columns([2, 1])
+        with c_preset:
+            preset_keys = list(LoreScriptGenerator.PRESETS.keys())
+            preset_labels = [
+                f"{LoreScriptGenerator.PRESETS[k]['title']} — {LoreScriptGenerator.PRESETS[k]['description'][:45]}..."
+                for k in preset_keys
+            ]
+            chosen_idx = st.selectbox(
+                "Вселенная / Пресет истории:",
+                range(len(preset_keys)),
+                format_func=lambda i: preset_labels[i],
+                key="lore_preset_select"
+            )
+            selected_preset_key = preset_keys[chosen_idx]
+            selected_preset = LoreScriptGenerator.PRESETS[selected_preset_key]
+
+        with c_ch_count:
+            num_chapters = st.slider("Количество глав:", min_value=4, max_value=12, value=8, help="8 глав по ~1800 слов дают примерно 1 час 45 минут непрерывного дикторского чтения.")
+
+        # Поле темы: при переключении пресета принудительно обновляем текст в session_state
+        default_subject = selected_preset["prompt_subject"] or "Напишите тему, вселенную или эпоху..."
+        if st.session_state.get("_last_lore_preset") != selected_preset_key:
+            st.session_state["lore_subject_input"] = default_subject
+            st.session_state["_last_lore_preset"] = selected_preset_key
+
+        user_subject = st.text_area(
+            "Тема и ключевые события эпоса:",
+            height=110,
+            key="lore_subject_input"
+        )
+
+        st.divider()
+        st.markdown("### 📋 Шаг 1: План глав (Outline)")
+
+        outline_file = pm.project_dir / "lore_outline.json"
+        saved_outline = []
+        if outline_file.exists():
+            try:
+                saved_outline = json.loads(outline_file.read_text(encoding="utf-8"))
+            except Exception:
+                saved_outline = []
+
+        c_btn_plan, c_status_plan = st.columns([1, 2])
+        with c_btn_plan:
+            if st.button("✨ Составить план глав", type="primary", use_container_width=True):
+                with st.spinner("Создание структуры великого эпоса через Gemini..."):
+                    try:
+                        client = GeminiClient(model_name=model_name)
+                        lore_gen = LoreScriptGenerator(client)
+                        outline = lore_gen.generate_outline(user_subject, num_chapters=num_chapters)
+                        outline_file.write_text(json.dumps(outline, ensure_ascii=False, indent=2), encoding="utf-8")
+                        saved_outline = outline
+                        st.success(f"План из {len(outline)} глав готов!")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Ошибка составления плана: {e}")
+
+        if saved_outline:
+            st.info(f"Текущий план содержит **{len(saved_outline)} глав**:")
+            for idx, ch in enumerate(saved_outline):
+                with st.expander(f"Глава {ch.get('chapter_number', idx+1)}: {ch.get('title', '')}"):
+                    st.write(ch.get("summary", ""))
+
+            st.divider()
+            st.markdown("### ✍️ Шаг 2: Поглавная генерация полного текста")
+            st.caption("Генерируйте главы по очереди или все сразу. Каждая глава сохраняется в папку `chapters/`.")
+
+            chapters_dir = pm.chapters_dir
+            existing_chapters = sorted(chapters_dir.glob("chapter_*.txt"))
+            total_words = 0
+            for f in existing_chapters:
+                total_words += len(f.read_text(encoding="utf-8").split())
+
+            est_minutes = int(total_words / 130) if total_words > 0 else 0
+            st.metric(
+                label="Готовый объем текста",
+                value=f"{total_words:,} слов",
+                delta=f"~{est_minutes // 60} ч {est_minutes % 60} мин усыпляющего голоса"
+            )
+
+            col_all_gen, _ = st.columns([1, 2])
+            with col_all_gen:
+                if st.button("⚡ Сгенерировать все главы по очереди", use_container_width=True):
+                    client = GeminiClient(model_name=model_name)
+                    lore_gen = LoreScriptGenerator(client)
+                    prog_bar = st.progress(0.0)
+                    status_text = st.empty()
+
+                    prev_summary = ""
+                    for c_idx, ch_info in enumerate(saved_outline):
+                        ch_num = ch_info.get("chapter_number", c_idx + 1)
+                        status_text.text(f"Написание Главы {ch_num}/{len(saved_outline)}: {ch_info.get('title', '')}...")
+                        prog_bar.progress(c_idx / len(saved_outline))
+
+                        ch_text = lore_gen.generate_chapter_content(
+                            subject=user_subject,
+                            chapter_info=ch_info,
+                            full_outline=saved_outline,
+                            previous_chapter_summary=prev_summary,
+                            target_words=1800
+                        )
+                        ch_file = chapters_dir / f"chapter_{ch_num:02d}.txt"
+                        ch_file.write_text(ch_text, encoding="utf-8")
+                        prev_summary = ch_info.get("summary", "")
+
+                    prog_bar.progress(1.0)
+                    status_text.text("Все главы успешно написаны!")
+                    st.success("Все главы сгенерированы и сохранены!")
+                    st.rerun()
+
+            # Просмотр и редактирование отдельных глав
+            st.markdown("#### Главы по отдельности:")
+            for c_idx, ch_info in enumerate(saved_outline):
+                ch_num = ch_info.get("chapter_number", c_idx + 1)
+                ch_file = chapters_dir / f"chapter_{ch_num:02d}.txt"
+                has_content = ch_file.exists()
+                c_head, c_act = st.columns([3, 1])
+
+                with c_head:
+                    icon = "🟢" if has_content else "⚪"
+                    words_in_ch = len(ch_file.read_text(encoding="utf-8").split()) if has_content else 0
+                    st.markdown(f"**{icon} Глава {ch_num}: {ch_info.get('title', '')}** ({words_in_ch} слов)")
+
+                with c_act:
+                    if st.button(f"Генерировать #{ch_num}", key=f"btn_gen_ch_{ch_num}"):
+                        with st.spinner(f"Пишем главу {ch_num}..."):
+                            client = GeminiClient(model_name=model_name)
+                            lore_gen = LoreScriptGenerator(client)
+                            ch_text = lore_gen.generate_chapter_content(
+                                subject=user_subject,
+                                chapter_info=ch_info,
+                                full_outline=saved_outline,
+                                previous_chapter_summary=None,
+                                target_words=1800
+                            )
+                            ch_file.write_text(ch_text, encoding="utf-8")
+                            st.success(f"Глава {ch_num} сохранена!")
+                            st.rerun()
+
+                if has_content:
+                    with st.expander(f"Просмотр текста главы #{ch_num}"):
+                        edited_ch = st.text_area(
+                            f"Текст главы {ch_num}",
+                            value=ch_file.read_text(encoding="utf-8"),
+                            height=250,
+                            key=f"ch_text_area_{ch_num}"
+                        )
+                        if st.button(f"Сохранить изменения #{ch_num}", key=f"btn_save_ch_{ch_num}"):
+                            ch_file.write_text(edited_ch, encoding="utf-8")
+                            st.success("Сохранено!")
+
+            # Склейка в единый сценарий
+            st.divider()
+            if existing_chapters:
+                if st.button("💾 Объединить все главы в общий сценарий проекта (`script.md`)", use_container_width=True):
+                    full_text = []
+                    for f in existing_chapters:
+                        full_text.append(f.read_text(encoding="utf-8"))
+                    merged = "\n\n".join(full_text)
+                    pm.save_script(merged)
+                    st.success(f"Общий сценарий ({len(merged.split())} слов) сохранен в `script.md`!")
+
+    # =========================================================================
+    # ВКЛАДКА 2: НАРЕЗКА ФИЛЬМОВ (SCENE CHOPPER)
+    # =========================================================================
+    with tab_chopper:
+        st.subheader("🎬 2. Нарезка фильмов (Scene Chopper) & Библиотека сцен")
+        st.caption("Положите скачанные фильмы в папку `movies/` проекта (или укажите свою папку/файл ниже). Модуль автоматически пройдет по всему хронометражу каждого фильма, пропустит заставки и титры, обрежет черные полосы 2.39:1, уберет звук и применит защиту от Content ID.")
+
+        movies_folder = config.MOVIES_DIR
+        movies_folder.mkdir(parents=True, exist_ok=True)
+        detected_in_default = SceneChopper.find_movies_in_dir(movies_folder)
+
+        st.info(
+            f"📂 **Самый удобный способ для 3 фильмов:** перетащите скачанные видеофайлы (`.mp4`, `.mkv`, `.avi`) "
+            f"в папку:\n`{movies_folder}`\n— они сразу появятся в списке ниже, и вы сможете нарезать все 3 фильма одной кнопкой!"
+        )
+
+        source_mode = st.radio(
+            "Откуда брать фильмы:",
+            [
+                f"📂 Из папки movies/ в проекте (найдено файлов: {len(detected_in_default)})",
+                "💻 Указать путь к своей папке с фильмами или к конкретному файлу"
+            ],
+            index=0 if detected_in_default else 1,
+            key="chopper_source_mode"
+        )
+
+        target_movie_files: List[Path] = []
+        if source_mode.startswith("📂"):
+            if detected_in_default:
+                selected_names = st.multiselect(
+                    "Выберите фильмы для пакетной нарезки:",
+                    [m.name for m in detected_in_default],
+                    default=[m.name for m in detected_in_default],
+                    key="chopper_multiselect_movies"
+                )
+                target_movie_files = [m for m in detected_in_default if m.name in selected_names]
+            else:
+                st.warning(f"Папка `{movies_folder}` пока пуста. Переместите туда скачанные фильмы и нажмите `R` (обновить страницу), либо укажите путь к ним вручную ниже.")
+        else:
+            movie_path_str = st.text_input(
+                "Путь к папке со скачанными фильмами ИЛИ к одному видеофайлу (можно прямо с кавычками через «Копировать как путь»):",
+                placeholder="например: C:\\Users\\berze\\Downloads\\LOTR  или  D:\\Movies\\Fellowship.mkv",
+                key="chopper_movie_path_input"
+            )
+            if movie_path_str.strip():
+                p_clean = SceneChopper.clean_user_path(movie_path_str)
+                if p_clean.exists() and p_clean.is_dir():
+                    target_movie_files = SceneChopper.find_movies_in_dir(p_clean)
+                    st.success(f"Найдено фильмов в папке: **{len(target_movie_files)}** ({', '.join(m.name for m in target_movie_files[:5])})")
+                elif p_clean.exists() and p_clean.is_file():
+                    target_movie_files = [p_clean]
+                    st.success(f"Выбран файл: `{p_clean.name}` ({p_clean.stat().st_size / (1024**3):.2f} ГБ)")
+                else:
+                    st.error(f"Путь не найден: `{p_clean}`")
+
+        c_chop1, c_chop2, c_chop3 = st.columns(3)
+        with c_chop1:
+            cat_keys = list(SceneChopper.CATEGORIES.keys())
+            chosen_cat = st.selectbox(
+                "Категория шотов:",
+                cat_keys,
+                format_func=lambda k: f"{k} ({SceneChopper.CATEGORIES[k][:28]}...)",
+                key="chopper_category_select"
+            )
+        with c_chop2:
+            max_clips_to_cut = st.slider(
+                "Шотов с КАЖДОГО фильма:",
+                min_value=15,
+                max_value=120,
+                value=50,
+                step=5,
+                help="50 шотов с каждого из 3 фильмов = 150 уникальных атмосферных планов (~28 минут уникального видеоряда без повторов)."
+            )
+        with c_chop3:
+            anti_cid = st.checkbox("Защита Content ID (Slow-mo 0.85x, Зум 1.05x, Dark grade)", value=True)
+
+        btn_label = (
+            f"🚀 Нарезать выбранные фильмы ({len(target_movie_files)} шт. × {max_clips_to_cut} шотов)"
+            if len(target_movie_files) > 1
+            else "🚀 Нарезать фильм на кадры"
+        )
+
+        if st.button(btn_label, type="primary", use_container_width=True):
+            if not target_movie_files:
+                st.error("Сначала положите фильмы в папку `movies/` или укажите верный путь к папке/файлу.")
+            else:
+                chopper = SceneChopper()
+                prog_bar = st.progress(0.0)
+                stat_label = st.empty()
+                total_movies = len(target_movie_files)
+                grand_total_clips = 0
+
+                with st.spinner("Умный анализ и нарезка фильмов (пропуск титров, обрезка черных полос, анти-Content ID)..."):
+                    try:
+                        for m_idx, m_path in enumerate(target_movie_files):
+                            def chop_callback(current, total, msg, _m_idx=m_idx):
+                                movie_frac = _m_idx / total_movies
+                                inner_frac = (current / max(1, total)) / total_movies
+                                prog_bar.progress(min(1.0, movie_frac + inner_frac))
+                                stat_label.text(f"[Фильм {_m_idx+1}/{total_movies}] {msg}")
+
+                            clips = chopper.batch_chop_movie(
+                                video_path=m_path,
+                                output_dir=pm.clips_dir,
+                                min_clip_len=5.5,
+                                max_clip_len=11.5,
+                                max_total_clips=max_clips_to_cut,
+                                apply_anti_content_id=anti_cid,
+                                category=chosen_cat,
+                                progress_callback=chop_callback
+                            )
+                            grand_total_clips += len(clips)
+
+                        prog_bar.progress(1.0)
+                        st.success(f"Готово! Из {total_movies} фильм(ов) успешно нарезано **{grand_total_clips} шотов** в папку `clips/`!")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Ошибка при нарезке фильма: {e}")
+
+        # Библиотека уже нарезанных клипов
+        st.divider()
+        st.markdown("### 🎞️ Библиотека доступных шотов проекта")
+        all_clips = sorted(pm.clips_dir.glob("*.mp4"))
+
+        if not all_clips:
+            st.info("В библиотеке пока нет нарезанных клипов. Укажите файл фильма выше и нажмите «Нарезать фильм».")
+        else:
+            total_sec = len(all_clips) * 11.0  # примерная оценка
+            st.success(f"В библиотеке доступно **{len(all_clips)} шотов** (суммарно ~{total_sec/60:.1f} минут видеоматериалов)")
+
+            # Отображение превью в сетке
+            cols_per_row = 4
+            for i in range(0, min(24, len(all_clips)), cols_per_row):
+                row_cols = st.columns(cols_per_row)
+                for j in range(cols_per_row):
+                    idx = i + j
+                    if idx < len(all_clips):
+                        c_file = all_clips[idx]
+                        thumb = pm.clips_dir / "thumbs" / f"{c_file.stem}.jpg"
+                        with row_cols[j]:
+                            if thumb.exists():
+                                st.image(str(thumb), use_container_width=True)
+                            st.caption(f"📹 {c_file.name}")
+
+    # =========================================================================
+    # ВКЛАДКА 3: ОЗВУЧКА & ЭМБИЕНТ
+    # =========================================================================
+    with tab_tts:
+        st.subheader("🎙️ 3. Студийная нейроозвучка Storytelling (VoxCPM 2 / XTTS) & Эмбиент костра")
+        st.caption("Живой студийный голос 48 kHz на вашей RTX 4060 Ti без артефактов склейки и паразитных «С», с автосохранением глав и сведением с костром.")
+
+        import importlib
+        import modules.coqui_tts_client
+        import modules.voxcpm_client
+        importlib.reload(modules.coqui_tts_client)
+        importlib.reload(modules.voxcpm_client)
+        from modules.coqui_tts_client import CoquiTTSClient
+        from modules.voxcpm_client import VoxCPMClient
+
+        xtts_client = CoquiTTSClient()
+        vox_client = VoxCPMClient()
+        is_xtts_on = xtts_client.is_running()
+        is_vox_on = vox_client.is_running()
+        is_vox_installed = vox_client.is_installed()
+
+        st.markdown("### 🎤 Часть 1: Озвучка летописца")
+        engine_choice = st.radio(
+            "Движок синтеза речи:",
+            [
+                "🌟 OpenBMB VoxCPM 2 (48 kHz Studio Storytelling • RTX 4060 Ti)",
+                "🔥 Локальный F5-TTS / XTTS (RTX 4060 Ti • Обновлен без «С»)",
+                "⚡ Microsoft Edge-TTS (Облако • Резервный)"
+            ],
+            index=0,
+            horizontal=False,
+            key="lore_tts_engine_radio"
+        )
+        use_voxcpm = engine_choice.startswith("🌟")
+        use_xtts = engine_choice.startswith("🔥")
+
+        selected_xtts_voice = None
+        vox_style_prompt = ""
+        xtts_speed = 0.94
+        edge_voice_choice = "ru-RU-DmitryNeural"
+        edge_rate_choice = "-5%"
+
+        if use_voxcpm:
+            if is_vox_on:
+                v_info = vox_client.get_server_info()
+                loaded_tag = "в VRAM" if v_info.get("loaded") else "готов к автозагрузке"
+                st.success(
+                    f"🟢 **VoxCPM 2 сервер активен ({loaded_tag}):** `{v_info.get('gpu', 'RTX 4060 Ti')}` • "
+                    f"`48 000 Hz AudioVAE V2` (чистое клонирование тембра без склеек референса)"
+                )
+            elif is_vox_installed:
+                st.info(
+                    "🔵 **VoxCPM 2 установлен (`.venv_voxcpm`).** Фоновый GPU-сервер запустится **автоматически** при нажатии кнопки озвучки "
+                    "(и сам освободит VRAM от F5-TTS)."
+                )
+            else:
+                st.warning("⚪ Окружение `.venv_voxcpm` еще доустанавливается. Подождите минуту и обновите страницу (`R`).")
+
+            avail_voices = vox_client.list_available_voices()
+            c_vv1, c_vv2 = st.columns([2, 1])
+            with c_vv1:
+                if avail_voices:
+                    def_v_idx = 0
+                    for idx_v, v_item in enumerate(avail_voices):
+                        if "bodi" in v_item["id"].lower():
+                            def_v_idx = idx_v
+                            break
+                        if "dmitry" in v_item["id"].lower() or "studio" in v_item["id"].lower():
+                            def_v_idx = idx_v
+                    chosen_v_idx = st.selectbox(
+                        "Тембр голоса сказителя (из assets/voices):",
+                        range(len(avail_voices)),
+                        index=def_v_idx,
+                        format_func=lambda i: f"🎙️ {avail_voices[i]['title']} ({avail_voices[i]['id']})",
+                        key="lore_vox_voice_select"
+                    )
+                    selected_xtts_voice = avail_voices[chosen_v_idx]["id"]
+
+                    style_keys = list(VoxCPMClient.STYLE_PRESETS.keys())
+                    sel_style_idx = st.selectbox(
+                        "Манера подачи (Storytelling Style):",
+                        range(len(style_keys)),
+                        index=0,
+                        format_func=lambda i: VoxCPMClient.STYLE_PRESETS[style_keys[i]]["label"],
+                        key="lore_vox_style_select"
+                    )
+                    vox_style_prompt = VoxCPMClient.STYLE_PRESETS[style_keys[sel_style_idx]]["prompt"]
+
+                    with st.expander("🔊 Прослушать образец / создать новый голос по промпту (Voice Design)"):
+                        st.audio(avail_voices[chosen_v_idx]["path"])
+                        st.markdown("**✨ Сгенерировать новый голос из описания (Voice Design):**")
+                        vd_name = st.text_input("Имя нового голоса (латиницей):", value="epic_narrator", key="vd_name_inp")
+                        vd_prompt = st.text_area(
+                            "Промпт характера голоса (на английском):",
+                            value="A mature male narrator with a deep, velvety baritone voice, rich resonance, and a calm, majestic cadence.",
+                            height=70,
+                            key="vd_prompt_inp"
+                        )
+                        if st.button("✨ Создать голос в assets/voices/", key="vd_create_btn"):
+                            with st.spinner("Генерация эталонного образца голоса (48 kHz)..."):
+                                try:
+                                    created_v = vox_client.create_voice_by_design(vd_name, vd_prompt)
+                                    st.success(f"Голос `{created_v.name}` создан!")
+                                    st.rerun()
+                                except Exception as e:
+                                    st.error(f"Ошибка Voice Design: {e}")
+
+                        st.divider()
+                        new_v_upload = st.file_uploader(
+                            "Или загрузить свой образец голоса (.wav или .mp3, 6–15 сек чистой речи):",
+                            type=["wav", "mp3"],
+                            key="lore_vox_voice_upload"
+                        )
+                        if new_v_upload is not None:
+                            saved_vp = xtts_client.save_voice_sample(new_v_upload.name, new_v_upload.getvalue())
+                            st.success(f"Голос `{saved_vp.name}` добавлен в библиотеку!")
+                else:
+                    st.error("В папке `assets/voices/` нет образцов голоса.")
+
+            with c_vv2:
+                xtts_speed = st.slider(
+                    "Темп сказителя:",
+                    min_value=0.84,
+                    max_value=1.05,
+                    value=0.94,
+                    step=0.01,
+                    key="lore_vox_speed_slider",
+                    help="0.92–0.95 — спокойный глубокий ритм для засыпания; 1.00 — естественный темп модели."
+                )
+
+        elif use_xtts:
+            s_info = xtts_client.get_server_info() if is_xtts_on else {}
+            if is_xtts_on:
+                st.success(
+                    f"🟢 **Локальный GPU-сервер F5-TTS активен:** `{s_info.get('gpu', 'RTX 4060 Ti')}` • "
+                    f"Модель: `{s_info.get('model', 'f5_tts_russian_v4')}` (референсы очищены от «С» + мягкие фейды)"
+                )
+            else:
+                st.warning(
+                    "⚪ **Сервер F5-TTS сейчас не запущен.** "
+                    "Запустите `start_xtts.bat` в папке проекта или используйте VoxCPM 2 выше."
+                )
+
+            avail_voices = xtts_client.list_available_voices()
+            c_xv1, c_xv2 = st.columns([2, 1])
+            with c_xv1:
+                if avail_voices:
+                    def_v_idx = 0
+                    for idx_v, v_item in enumerate(avail_voices):
+                        if "dmitry" in v_item["id"].lower() or "studio" in v_item["id"].lower():
+                            def_v_idx = idx_v
+                            break
+                    chosen_v_idx = st.selectbox(
+                        "Голос сказителя (образец из assets/voices):",
+                        range(len(avail_voices)),
+                        index=def_v_idx,
+                        format_func=lambda i: f"🎙️ {avail_voices[i]['title']} ({avail_voices[i]['id']})",
+                        key="lore_xtts_voice_select"
+                    )
+                    selected_xtts_voice = avail_voices[chosen_v_idx]["id"]
+                    with st.expander("🔊 Прослушать образец выбранного голоса / загрузить новый голос"):
+                        st.audio(avail_voices[chosen_v_idx]["path"])
+                        new_v_upload = st.file_uploader(
+                            "Загрузить новый образец голоса диктора (.wav или .mp3, 6–15 сек чистой речи):",
+                            type=["wav", "mp3"],
+                            key="lore_xtts_voice_upload"
+                        )
+                        if new_v_upload is not None:
+                            saved_vp = xtts_client.save_voice_sample(new_v_upload.name, new_v_upload.getvalue())
+                            st.success(f"Голос `{saved_vp.name}` добавлен в библиотеку! Обновите выбор выше.")
+                else:
+                    st.error("В папке `assets/voices/` нет образцов голоса.")
+
+            with c_xv2:
+                xtts_speed = st.slider(
+                    "Темп сказителя (F5 Speed):",
+                    min_value=0.82,
+                    max_value=1.05,
+                    value=0.93,
+                    step=0.01,
+                    help="0.90–0.94 — размеренный глубокий темп для усыпляющих историй у костра; 1.00 — обычная скорость."
+                )
+        else:
+            c_v1, c_v2 = st.columns(2)
+            with c_v1:
+                edge_voice_choice = st.selectbox(
+                    "Голос летописца (Edge):",
+                    ["ru-RU-DmitryNeural", "ru-RU-SvetlanaNeural"],
+                    index=0,
+                    key="lore_tts_voice_choice"
+                )
+            with c_v2:
+                edge_rate_choice = st.selectbox(
+                    "Темп речи:",
+                    ["-8%", "-5%", "+0%", "+5%"],
+                    index=1,
+                    key="lore_tts_rate_choice"
+                )
+
+        # Режим озвучки длинного эпоса
+        existing_chs = sorted(pm.chapters_dir.glob("chapter_*.txt"))
+        tts_mode_options = [
+            "📚 Все главы по очереди с автосохранением и склейкой (Рекомендуется для 1–2 ч видео)",
+            "📜 Весь объединенный сценарий одним файлом (script.md)",
+            "📄 Конкретную главу (быстрый тест голоса / сравнение VoxCPM 2 и F5-TTS)"
+        ]
+        tts_mode = st.radio(
+            "Режим озвучки:",
+            tts_mode_options,
+            index=0 if existing_chs else 1,
+            key="lore_tts_mode_radio"
+        )
+
+        chapters_audio_dir = pm.audio_dir / "chapters"
+        chapters_audio_dir.mkdir(parents=True, exist_ok=True)
+        target_audio_name = "sleep_lore_narration_full.mp3"
+        force_revoice = False
+
+        if tts_mode.startswith("📚"):
+            voiced_cnt = sum(1 for f in existing_chs if (chapters_audio_dir / f"{f.stem}.mp3").exists())
+            st.info(
+                f"Найдено глав: **{len(existing_chs)}** | Уже озвучено на диске: **{voiced_cnt}/{len(existing_chs)}**. "
+                f"Каждая глава сохраняется отдельно в `audio/chapters/` и затем бесшовно склеивается в `sleep_lore_narration_full.mp3` — прогресс никогда не пропадет!"
+            )
+            force_revoice = st.checkbox("Переозвучить заново даже уже готовые главы", value=False, key="lore_force_revoice_chs")
+        elif tts_mode.startswith("📄"):
+            if existing_chs:
+                ch_map = {f.name: f for f in existing_chs}
+                selected_ch_f = st.selectbox("Выберите главу для озвучки:", list(ch_map.keys()))
+                target_audio_name = f"sleep_lore_{Path(selected_ch_f).stem}.mp3"
+            else:
+                st.warning("Главы в папке `chapters/` пока не созданы.")
+
+        btn_disabled = (use_xtts and not is_xtts_on) or (use_voxcpm and not is_vox_installed)
+        if st.button("🎙️ Запустить озвучку диктором", type="primary", use_container_width=True, disabled=btn_disabled):
+            p_bar = st.progress(0.0)
+            status_box = st.empty()
+
+            def run_single_synthesis(raw_txt: str, dest_file: Path, prefix_label: str = ""):
+                def _cb(curr, total, preview):
+                    p_bar.progress(min(1.0, curr / max(1, total)))
+                    status_box.text(f"{prefix_label}{preview}")
+
+                if use_voxcpm:
+                    vox_client.synthesize_to_file(
+                        text=raw_txt,
+                        output_path=dest_file,
+                        voice_sample_name=selected_xtts_voice,
+                        style_prompt=vox_style_prompt,
+                        speed=xtts_speed,
+                        resume_cache=True,
+                        progress_callback=_cb
+                    )
+                elif use_xtts:
+                    xtts_client.synthesize_to_file(
+                        text=raw_txt,
+                        output_path=dest_file,
+                        voice_sample_name=selected_xtts_voice,
+                        language="ru",
+                        speed=xtts_speed,
+                        resume_cache=True,
+                        progress_callback=_cb
+                    )
+                else:
+                    tts_edge = TTSSynthesizer(voice=edge_voice_choice, rate=edge_rate_choice)
+                    tts_edge.synthesize_to_file(raw_txt, dest_file, progress_callback=_cb)
+
+            try:
+                if tts_mode.startswith("📚"):
+                    if not existing_chs:
+                        st.error("Сначала сгенерируйте главы во вкладке '1. Сценарий эпоса'.")
+                    else:
+                        chapter_mp3s: List[Path] = []
+                        with st.spinner("Поглавная студийная озвучка на GPU..."):
+                            for idx_c, ch_txt_path in enumerate(existing_chs):
+                                ch_mp3 = chapters_audio_dir / f"{ch_txt_path.stem}.mp3"
+                                if not force_revoice and ch_mp3.exists() and ch_mp3.stat().st_size > 5000:
+                                    chapter_mp3s.append(ch_mp3)
+                                    continue
+                                raw_ch_text = ch_txt_path.read_text(encoding="utf-8")
+                                if not raw_ch_text.strip():
+                                    continue
+                                run_single_synthesis(
+                                    raw_ch_text,
+                                    ch_mp3,
+                                    prefix_label=f"[Глава {idx_c+1}/{len(existing_chs)}] "
+                                )
+                                chapter_mp3s.append(ch_mp3)
+
+                            # Бесшовная склейка всех озвученных глав в мастер-файл диктора
+                            out_full = pm.audio_dir / "sleep_lore_narration_full.mp3"
+                            status_box.text("Склейка всех озвученных глав в единую аудиокнигу...")
+                            import subprocess, imageio_ffmpeg
+                            ff_exe = imageio_ffmpeg.get_ffmpeg_exe()
+                            concat_txt = chapters_audio_dir / "_concat_chapters.txt"
+                            concat_lines = [f"file '{p.resolve().as_posix()}'" for p in chapter_mp3s]
+                            concat_txt.write_text("\n".join(concat_lines), encoding="utf-8")
+                            subprocess.run(
+                                [ff_exe, "-y", "-f", "concat", "-safe", "0", "-i", str(concat_txt), "-c", "copy", str(out_full)],
+                                capture_output=True, text=True, errors="ignore"
+                            )
+                            concat_txt.unlink(missing_ok=True)
+                        p_bar.progress(1.0)
+                        st.success(f"Все главы ({len(chapter_mp3s)} шт.) озвучены и объединены в `{out_full.name}`!")
+                        st.rerun()
+
+                elif tts_mode.startswith("📜"):
+                    text_to_speak = pm.load_script()
+                    if not text_to_speak.strip():
+                        st.error("Общий сценарий `script.md` пуст. Объедините главы во вкладке 1 или выберите режим 'Все главы по очереди'.")
+                    else:
+                        out_audio = pm.audio_dir / target_audio_name
+                        with st.spinner("Синтез речи на RTX 4060 Ti..."):
+                            run_single_synthesis(text_to_speak, out_audio)
+                        st.success(f"Озвучка готова! Сохранено в `{out_audio.name}`")
+                        st.rerun()
+
+                else:
+                    if not existing_chs:
+                        st.error("Нет глав для озвучки.")
+                    else:
+                        ch_path = pm.chapters_dir / selected_ch_f
+                        text_to_speak = ch_path.read_text(encoding="utf-8")
+                        out_audio = pm.audio_dir / target_audio_name
+                        with st.spinner(f"Озвучка {selected_ch_f} на RTX 4060 Ti..."):
+                            run_single_synthesis(text_to_speak, out_audio)
+                        # Также копируем в chapters/, чтобы не переозвучивать при общей сборке
+                        import shutil
+                        shutil.copy2(out_audio, chapters_audio_dir / f"{ch_path.stem}.mp3")
+                        st.success(f"Глава озвучена! Сохранено в `{out_audio.name}`")
+                        st.rerun()
+
+            except Exception as e:
+                st.error(f"Ошибка синтеза: {e}")
+
+        # Плеер чистой начитки
+        narration_file = pm.audio_dir / target_audio_name
+        if not narration_file.exists() and (pm.audio_dir / "sleep_lore_narration_full.mp3").exists():
+            narration_file = pm.audio_dir / "sleep_lore_narration_full.mp3"
+        if narration_file.exists():
+            st.markdown(f"**🎧 Чистая дикторская речь:** `{narration_file.name}`")
+            st.audio(str(narration_file))
+
+        # Сведение с эмбиентом
+        st.divider()
+        st.markdown("### 🔥 Часть 2: Саундскейп — Сведение с фоновым звуком костра / дождя")
+        st.caption("Фоновый звук плавно зацикливается под диктором и делает ролик идеальным для засыпания.")
+
+        mixer = AmbientMixer()
+        ambients = mixer.list_available_ambients()
+
+        c_amb1, c_amb2 = st.columns([2, 1])
+        with c_amb1:
+            amb_names = [a["name"] for a in ambients]
+            sel_amb_idx = st.selectbox(
+                "Фоновая звуковая подложка:",
+                range(len(ambients)),
+                format_func=lambda i: amb_names[i],
+                key="lore_ambient_select"
+            )
+            chosen_ambient = ambients[sel_amb_idx]
+            st.caption(chosen_ambient["description"])
+
+        with c_amb2:
+            amb_vol = st.slider("Громкость фона под диктором (%):", min_value=5, max_value=30, value=12, step=1)
+
+        custom_upload = st.file_uploader("Или загрузите свой фоновый аудиофайл (.mp3):", type=["mp3"], key="ambient_custom_upload")
+        chosen_amb_path = None
+        if custom_upload:
+            saved_custom = mixer.assets_dir / custom_upload.name
+            saved_custom.write_bytes(custom_upload.read())
+            chosen_amb_path = saved_custom
+            st.success(f"Загружен: {custom_upload.name}")
+        elif chosen_ambient.get("path"):
+            chosen_amb_path = Path(chosen_ambient["path"])
+
+        master_audio_file = pm.audio_dir / "sleep_lore_master_audio.mp3"
+
+        if st.button("🎧 Свести диктора с фоновым эмбиентом", type="primary", use_container_width=True):
+            if not narration_file.exists():
+                st.error("Сначала создайте дикторскую начитку выше.")
+            else:
+                with st.spinner("Сведение звуковых слоев через FFmpeg..."):
+                    try:
+                        mixer.mix_voice_and_ambient(
+                            voice_path=narration_file,
+                            ambient_path=chosen_amb_path,
+                            output_path=master_audio_file,
+                            ambient_volume=amb_vol / 100.0,
+                            voice_volume=1.0
+                        )
+                        st.success("Мастер-дорожка успешно сведена!")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Ошибка сведения: {e}")
+
+        if master_audio_file.exists():
+            st.markdown("#### 🌟 Финальная мастер-дорожка (Голос + Эмбиент):")
+            st.audio(str(master_audio_file))
+
+    # =========================================================================
+    # ВКЛАДКА 4: СБОРКА 2-ЧАСОВОГО ВИДЕО
+    # =========================================================================
+    with tab_montage:
+        st.subheader("🎞️ 4. Высокоскоростная сборка 2-часового видео (Анти-Content ID)")
+        st.caption("Автоматически склеивает видеошоты из библиотеки под длительность аудиокниги. Благодаря аппаратному Stream Copy 2-часовое видео монтируется всего за 1 минуту!")
+
+        final_audio = pm.audio_dir / "sleep_lore_master_audio.mp3"
+        if not final_audio.exists():
+            final_audio = pm.audio_dir / "sleep_lore_narration_full.mp3"
+
+        editor = VideoEditor()
+        clips = sorted(pm.clips_dir.glob("*.mp4"))
+
+        c_stat1, c_stat2 = st.columns(2)
+        with c_stat1:
+            if final_audio.exists():
+                a_dur = editor.get_audio_duration(final_audio)
+                st.success(f"🎵 Аудиодорожка: `{final_audio.name}` ({a_dur/60:.1f} мин)")
+            else:
+                st.warning("⚠️ Аудиодорожка пока не создана во вкладке 3.")
+
+        with c_stat2:
+            st.info(f"🎞️ Доступно шотов: **{len(clips)} шт** в папке `clips/`")
+
+        final_video_out = pm.project_dir / "final_sleep_lore_video.mp4"
+
+        if st.button("🚀 Смонтировать длинное видео", type="primary", use_container_width=True):
+            if not final_audio.exists():
+                st.error("Создайте аудио во вкладке '3. Озвучка & Эмбиент'.")
+            elif not clips:
+                st.error("Нарежьте шоты фильма во вкладке '2. Нарезка фильмов'.")
+            else:
+                p_bar = st.progress(0.0)
+                stat_box = st.empty()
+
+                def montage_callback(pct, msg):
+                    p_bar.progress(pct)
+                    stat_box.text(msg)
+
+                with st.spinner("Сборка длинного видеоролика..."):
+                    try:
+                        editor.assemble_sleep_lore_timeline(
+                            clips_dir=pm.clips_dir,
+                            audio_path=final_audio,
+                            output_path=final_video_out,
+                            progress_callback=montage_callback
+                        )
+                        st.success("Финал готов!")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Ошибка монтажа: {e}")
+
+        if final_video_out.exists():
+            st.divider()
+            st.markdown(f"### 🎉 Готовое видео ({final_video_out.stat().st_size / (1024*1024):.1f} MB):")
+            st.video(str(final_video_out))
+
+    # =========================================================================
+    # ВКЛАДКА 5: ОБЛОЖКИ (ЛОР ДЛЯ СНА)
+    # =========================================================================
+    with tab_thumbs:
+        st.subheader("🖼️ 5. Генератор обложек в стиле «Лор для сна» (1280×720)")
+        st.caption("3 фирменных высококонверсионных стиля как на топовых каналах по Средиземью: «ЛОР для СНА» (2 портрета), «4 портрета с рваными краями» и «2 ЧАСА / 100 ФАКТОВ».")
+
+        import importlib
+        import modules.thumbnail_generator
+        importlib.reload(modules.thumbnail_generator)
+        from modules.thumbnail_generator import (
+            create_sleep_lore_thumb_1_dual,
+            create_sleep_lore_thumb_2_quad,
+            create_sleep_lore_thumb_3_hero,
+        )
+
+        thumbs_out_dir = pm.project_dir / "thumbnails"
+        thumbs_out_dir.mkdir(parents=True, exist_ok=True)
+        refs_dir = pm.project_dir / "thumbnails" / "sources"
+        refs_dir.mkdir(parents=True, exist_ok=True)
+
+        # -----------------------------------------------------------------
+        # БЛОК А: АВТОПОДБОР ЗАГОЛОВКОВ И ЗАПРОСОВ ПО СМЫСЛУ РОЛИКА (GEMINI)
+        # -----------------------------------------------------------------
+        with st.container(border=True):
+            st.markdown("### 🧠 Шаг 1: Смысл ролика → Подписи и идеи портретов (Gemini)")
+            st.caption("ИИ прочитает план глав (`lore_outline.json`) или сценарий и сам подберёт тематические надписи на обложку и 4 запроса для поиска крутых портретов персонажей.")
+
+            c_ai_btn, c_ai_yt = st.columns([1.2, 2])
+            with c_ai_btn:
+                if st.button("✨ Подобрать под смысл ролика", type="primary", use_container_width=True, key="btn_lore_ai_cover"):
+                    outline_p = pm.project_dir / "lore_outline.json"
+                    context_txt = ""
+                    if outline_p.exists():
+                        context_txt = outline_p.read_text(encoding="utf-8")
+                    else:
+                        context_txt = pm.load_script()
+                    if not context_txt.strip():
+                        context_txt = "Полная история Первой Эпохи Средиземья и Сильмариллиона: Моргот, Феанор, Сильмарили, Гондолин."
+                    with st.spinner("Анализ сюжета ролика и подбор упаковки..."):
+                        try:
+                            client = GeminiClient(model_name=model_name)
+                            lore_gen = LoreScriptGenerator(client)
+                            concepts = lore_gen.suggest_cover_concepts(context_txt)
+                            st.session_state["lore_cover_concepts"] = concepts
+                            s1 = concepts.get("style1", {})
+                            s2 = concepts.get("style2", {})
+                            s3 = concepts.get("style3", {})
+                            if s1.get("top"):
+                                st.session_state["lt1_w1"] = s1["top"]
+                            if s1.get("mid"):
+                                st.session_state["lt1_w2"] = s1["mid"]
+                            if s1.get("bot"):
+                                st.session_state["lt1_w3"] = s1["bot"]
+                            if s2.get("line1"):
+                                st.session_state["lt2_l1"] = s2["line1"]
+                            if s2.get("line2"):
+                                st.session_state["lt2_l2"] = s2["line2"]
+                            if s3.get("top_text"):
+                                st.session_state["lt3_txt"] = s3["top_text"]
+                            st.success("Подписи и запросы портретов обновлены под ваш ролик!")
+                            st.rerun()
+                        except Exception as e:
+                            st.error(f"Ошибка Gemini: {e}")
+
+            concepts_saved = st.session_state.get("lore_cover_concepts", {})
+            with c_ai_yt:
+                yt_title_val = concepts_saved.get("youtube_title", "")
+                if yt_title_val:
+                    st.text_input("🎬 Рекомендуемое название для YouTube:", value=yt_title_val, key="lore_yt_title_preview")
+
+        # -----------------------------------------------------------------
+        # БЛОК Б: ПОИСК КРУТЫХ ПОРТРЕТОВ ПЕРСОНАЖЕЙ И АРТОВ В СЕТИ
+        # -----------------------------------------------------------------
+        with st.expander("🔍 Найти крутые портреты персонажей / эпичный арт для обложки (Bing / Yandex)", expanded=True):
+            default_queries = concepts_saved.get("image_queries") or [
+                "Morgoth Melkor dark lord Tolkien art portrait",
+                "Rings of Power Sauron Annatar close up portrait",
+                "Rings of Power Galadriel close up portrait",
+                "Rings of Power Elrond close up portrait",
+            ]
+
+            st.caption("Нажмите на любой запрос от ИИ (или введите свой) — найденные портреты можно в 1 клик сохранить для обложки:")
+            q_btn_cols = st.columns(len(default_queries))
+            for qi, q_str in enumerate(default_queries):
+                with q_btn_cols[qi]:
+                    if st.button(f"🔎 {q_str[:28]}...", key=f"lore_qbtn_{qi}", use_container_width=True):
+                        st.session_state["lore_img_search_q"] = q_str
+                        st.session_state["lore_trigger_img_search"] = True
+
+            c_srch1, c_srch2, c_srch3 = st.columns([2.5, 1, 1.2])
+            with c_srch1:
+                search_q = st.text_input(
+                    "Поисковый запрос (лучше на английском с 'portrait' / 'close up'):",
+                    value=st.session_state.get("lore_img_search_q", default_queries[0]),
+                    key="lore_img_search_input"
+                )
+            with c_srch2:
+                st.write("")
+                st.write("")
+                do_search = st.button("🔍 Найти фото", use_container_width=True, key="lore_btn_do_img_search")
+            with c_srch3:
+                st.write("")
+                st.write("")
+                do_auto_4 = st.button("⚡ Скачать топ-4 по темам", use_container_width=True, key="lore_btn_auto4_portraits", help="Автоматически найдет и скачает по 1 лучшему портрету для каждого из 4 запросов выше.")
+
+            from modules.web_image_search import WebImageSearcher
+            if do_auto_4:
+                searcher = WebImageSearcher()
+                saved_cnt = 0
+                with st.spinner("Поиск и загрузка 4 лучших портретов персонажей..."):
+                    for qi, q_str in enumerate(default_queries[:4]):
+                        hits = searcher.search(q_str, engine="bing", limit=5)
+                        for h in hits:
+                            try:
+                                safe_slug = "".join(c if c.isalnum() else "_" for c in q_str[:22]).strip("_").lower()
+                                dest = refs_dir / f"portrait_{qi+1}_{safe_slug}.jpg"
+                                searcher.download_image(h["image_url"], dest, thumb_url=h.get("thumb_url"))
+                                saved_cnt += 1
+                                break
+                            except Exception:
+                                continue
+                if saved_cnt > 0:
+                    st.success(f"Скачано {saved_cnt} крутых портретов в `thumbnails/sources/`!")
+                    st.rerun()
+                else:
+                    st.warning("Не удалось автоматически скачать портреты — попробуйте поиск вручную ниже.")
+
+            if do_search or st.session_state.pop("lore_trigger_img_search", False):
+                searcher = WebImageSearcher()
+                with st.spinner(f"Поиск «{search_q}»..."):
+                    st.session_state["lore_img_search_results"] = searcher.search(search_q, engine="all", limit=8)
+
+            found_imgs = st.session_state.get("lore_img_search_results", [])
+            if found_imgs:
+                g_cols = st.columns(4)
+                for idx_f, item in enumerate(found_imgs[:8]):
+                    with g_cols[idx_f % 4]:
+                        preview_u = item.get("thumb_url") or item.get("image_url")
+                        st.image(preview_u, use_container_width=True)
+                        if st.button("📌 Взять для обложки", key=f"lore_take_img_{idx_f}", use_container_width=True):
+                            try:
+                                searcher = WebImageSearcher()
+                                dest = refs_dir / f"web_portrait_{idx_f+1}_{abs(hash(item['image_url'])) % 10000}.jpg"
+                                searcher.download_image(item["image_url"], dest, thumb_url=item.get("thumb_url"))
+                                st.success(f"Сохранено: {dest.name}")
+                                st.rerun()
+                            except Exception as e:
+                                st.error(f"Ошибка загрузки: {e}")
+
+        # Собираем все доступные исходные кадры: загруженные/найденные + стоп-кадры из нарезки фильмов
+        uploaded_imgs = st.file_uploader(
+            "Или загрузите свои портреты персонажей / арт-кадры (.jpg / .png / .webp):",
+            type=["jpg", "jpeg", "png", "webp"],
+            accept_multiple_files=True,
+            key="lore_thumb_uploader"
+        )
+        if uploaded_imgs:
+            for uf in uploaded_imgs:
+                (refs_dir / uf.name).write_bytes(uf.getvalue())
+            st.success(f"Загружено {len(uploaded_imgs)} исходников в `thumbnails/sources/`")
+
+        source_files = sorted(
+            [f for f in refs_dir.iterdir() if f.is_file() and f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")],
+            key=lambda x: x.stat().st_mtime,
+            reverse=True
+        )
+        clip_thumbs = sorted((pm.clips_dir / "thumbs").glob("*.jpg")) if (pm.clips_dir / "thumbs").exists() else []
+        all_candidates = source_files + clip_thumbs
+
+        if not all_candidates:
+            st.info("Загрузите 1–4 портрета персонажей выше (или нарежьте фильм во вкладке 2), чтобы собрать обложки.")
+        else:
+            cand_labels = [
+                f"{'📌 ' if f.parent == refs_dir else '🎬 '}{f.name}"
+                for f in all_candidates
+            ]
+
+            thumb_style = st.radio(
+                "Выберите стиль обложки:",
+                [
+                    "👑 Стиль 1: 2 Персонажа + «ЛОР для СНА» (Золотая антиква по центру)",
+                    "🔥 Стиль 2: 4 Портрета с рваными швами + «ПОЛНАЯ ИСТОРИЯ / СИЛЬМАРИЛЛИОНА»",
+                    "🎬 Стиль 3: 1 Крупный кадр + Красный заголовок сверху («2 ЧАСА» / «100 ФАКТОВ»)"
+                ],
+                key="lore_thumb_style_radio"
+            )
+
+            if thumb_style.startswith("👑"):
+                c_t1, c_t2 = st.columns(2)
+                with c_t1:
+                    idx_l = st.selectbox("Левый персонаж:", range(len(all_candidates)), index=0, format_func=lambda i: cand_labels[i], key="lt1_left")
+                    st.image(str(all_candidates[idx_l]), width=260)
+                with c_t2:
+                    idx_r = st.selectbox("Правый персонаж:", range(len(all_candidates)), index=min(1, len(all_candidates)-1), format_func=lambda i: cand_labels[i], key="lt1_right")
+                    st.image(str(all_candidates[idx_r]), width=260)
+
+                c_w1, c_w2, c_w3 = st.columns(3)
+                with c_w1:
+                    w_top = st.text_input("Верхнее слово:", value="ЛОР", key="lt1_w1")
+                with c_w2:
+                    w_mid = st.text_input("Среднее слово:", value="для", key="lt1_w2")
+                with c_w3:
+                    w_bot = st.text_input("Нижнее слово:", value="СНА", key="lt1_w3")
+
+                if st.button("✨ Сгенерировать обложку (Стиль 1)", type="primary", use_container_width=True):
+                    out_p = thumbs_out_dir / "cover_lore_style1_dual.jpg"
+                    create_sleep_lore_thumb_1_dual(
+                        str(all_candidates[idx_l]),
+                        str(all_candidates[idx_r]),
+                        str(out_p),
+                        top_word=w_top,
+                        mid_word=w_mid,
+                        bot_word=w_bot,
+                    )
+                    st.success("Обложка создана!")
+                    st.rerun()
+
+            elif thumb_style.startswith("🔥"):
+                q_cols = st.columns(4)
+                chosen_quad = []
+                for qi in range(4):
+                    with q_cols[qi]:
+                        q_idx = st.selectbox(
+                            f"Кадр #{qi+1}:",
+                            range(len(all_candidates)),
+                            index=min(qi, len(all_candidates) - 1),
+                            format_func=lambda i: cand_labels[i],
+                            key=f"lt2_q_{qi}"
+                        )
+                        st.image(str(all_candidates[q_idx]), use_container_width=True)
+                        chosen_quad.append(str(all_candidates[q_idx]))
+
+                c_q1, c_q2 = st.columns(2)
+                with c_q1:
+                    q_l1 = st.text_input("Верхняя белая строка:", value="ПОЛНАЯ ИСТОРИЯ", key="lt2_l1")
+                with c_q2:
+                    q_l2 = st.text_input("Нижняя красная строка:", value="СИЛЬМАРИЛЛИОНА", key="lt2_l2")
+
+                if st.button("✨ Сгенерировать обложку (Стиль 2)", type="primary", use_container_width=True):
+                    out_p = thumbs_out_dir / "cover_lore_style2_quad.jpg"
+                    create_sleep_lore_thumb_2_quad(chosen_quad, str(out_p), line1_text=q_l1, line2_text=q_l2)
+                    st.success("Обложка создана!")
+                    st.rerun()
+
+            else:
+                idx_h = st.selectbox("Главный кадр / персонаж:", range(len(all_candidates)), index=0, format_func=lambda i: cand_labels[i], key="lt3_hero")
+                st.image(str(all_candidates[idx_h]), width=360)
+                hero_txt = st.text_input("Крупный заголовок сверху:", value="2 ЧАСА", key="lt3_txt")
+
+                if st.button("✨ Сгенерировать обложку (Стиль 3)", type="primary", use_container_width=True):
+                    out_p = thumbs_out_dir / "cover_lore_style3_hero.jpg"
+                    create_sleep_lore_thumb_3_hero(str(all_candidates[idx_h]), str(out_p), top_text=hero_txt)
+                    st.success("Обложка создана!")
+                    st.rerun()
+
+        # Галерея готовых обложек проекта
+        ready_covers = sorted(thumbs_out_dir.glob("*.jpg"))
+        if ready_covers:
+            st.divider()
+            st.markdown("### 🎉 Готовые обложки (1280×720):")
+            for cv_file in ready_covers:
+                st.image(str(cv_file), caption=cv_file.name, use_container_width=True)
+                with open(cv_file, "rb") as f:
+                    st.download_button(
+                        f"⬇️ Скачать {cv_file.name}",
+                        data=f.read(),
+                        file_name=cv_file.name,
+                        mime="image/jpeg",
+                        key=f"dl_lore_cov_{cv_file.name}"
+                    )
+
+    # =========================================================================
+    # ВКЛАДКА 6: ФАЙЛЫ
+    # =========================================================================
+    with tab_files:
+        st.subheader("📂 6. Файлы и библиотека проекта")
+        all_p_files = list(pm.project_dir.rglob("*"))
+        table_data = []
+        for f in all_p_files:
+            if f.is_file():
+                table_data.append({
+                    "Файл": f.relative_to(pm.project_dir).as_posix(),
+                    "Размер (КБ)": round(f.stat().st_size / 1024, 1)
+                })
+        st.dataframe(table_data, use_container_width=True)
