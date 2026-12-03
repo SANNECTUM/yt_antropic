@@ -309,21 +309,22 @@ class CoquiTTSClient:
             "-i", str(concat_list),
         ]
         if studio_mastering:
-            # Мягкий бархатный мастеринг для «Историй на ночь» (Sleep Lore):
-            # 1) лёгкий шумодав nr=6 + тёплый срез низа (70 Гц) и мягкий верх (9 кГц — убирает резкость, не даёт проснуться)
-            # 2) +2.0 dB @ 160Hz (мягкая грудная теплота), -2.0 dB @ 320Hz (без бубнежа), -1.5 dB @ 3kHz (убирает резкость), -3.5 dB @ 6.5kHz (шёлковые с/ш)
-            # 3) плавный мягкий компрессор (attack=25ms, release=250ms) + деликатный лимитер — ровный убаюкивающий звук без скачков громкости
+            # Интимный, тихий, бархатный и шелковистый мастеринг для сна (Sleep Lore):
+            # - highpass=75 + lowpass=7200: тёплый близкий микрофон, без резких высоких и жёстких согласных
+            # - +2.5 dB @ 170Hz (тёплый бархат), -2.5 dB @ 320Hz (чистота), -2.5 dB @ 3kHz и -4.5 dB @ 5.8kHz (сглаженная артикуляция)
+            # - мягкий компрессор + тихий приглушённый уровень (volume=-5dB)
             af_chain = (
-                "afftdn=nf=-38:nr=6:nt=w,"
-                "highpass=f=70,"
-                "lowpass=f=9000,"
-                "equalizer=f=160:t=q:w=1.2:g=2.0,"
-                "equalizer=f=320:t=q:w=1.2:g=-2.0,"
-                "equalizer=f=3000:t=q:w=1.4:g=-1.5,"
-                "equalizer=f=6500:t=q:w=1.8:g=-3.5,"
-                "agate=threshold=0.008:ratio=2.0:attack=15:release=180,"
-                "acompressor=threshold=-20dB:ratio=1.8:attack=25:release=250:makeup=1.5,"
-                "alimiter=limit=0.92:attack=8:release=80"
+                "afftdn=nf=-40:nr=5:nt=w,"
+                "highpass=f=75,"
+                "lowpass=f=7200,"
+                "equalizer=f=170:t=q:w=1.1:g=2.5,"
+                "equalizer=f=320:t=q:w=1.2:g=-2.5,"
+                "equalizer=f=3000:t=q:w=1.3:g=-2.5,"
+                "equalizer=f=5800:t=q:w=1.5:g=-4.5,"
+                "agate=threshold=0.006:ratio=1.8:attack=20:release=220,"
+                "acompressor=threshold=-22dB:ratio=1.6:attack=30:release=300:makeup=1.0,"
+                "volume=-5dB,"
+                "alimiter=limit=0.80:attack=10:release=100"
             )
             cmd.extend(["-af", af_chain])
 
