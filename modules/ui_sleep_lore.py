@@ -355,13 +355,18 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         import importlib
         import modules.coqui_tts_client
         import modules.voxcpm_client
+        import modules.voicestudio_client
         importlib.reload(modules.coqui_tts_client)
         importlib.reload(modules.voxcpm_client)
+        importlib.reload(modules.voicestudio_client)
         from modules.coqui_tts_client import CoquiTTSClient
         from modules.voxcpm_client import VoxCPMClient
+        from modules.voicestudio_client import VoiceStudioClient
 
+        vs_client = VoiceStudioClient()
         xtts_client = CoquiTTSClient()
         vox_client = VoxCPMClient()
+        is_vs_on = vs_client.is_running()
         is_xtts_on = xtts_client.is_running()
         is_vox_on = vox_client.is_running()
         is_vox_installed = vox_client.is_installed()
@@ -370,24 +375,71 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         engine_choice = st.radio(
             "Движок синтеза речи:",
             [
+                "🎙️ VoiceStudio (OmniVoice • Мягкий клон эталона • RTX 4060 Ti)",
                 "🌟 OpenBMB VoxCPM 2 (48 kHz Studio Storytelling • RTX 4060 Ti)",
                 "🔥 Локальный F5-TTS / XTTS (RTX 4060 Ti • Обновлен без «С»)",
                 "⚡ Microsoft Edge-TTS (Облако • Резервный)"
             ],
-            index=0,
+            index=0 if is_vs_on else 1,
             horizontal=False,
             key="lore_tts_engine_radio"
         )
+        use_voicestudio = engine_choice.startswith("🎙️")
         use_voxcpm = engine_choice.startswith("🌟")
         use_xtts = engine_choice.startswith("🔥")
 
+        selected_vs_voice = "narrator_calm_ru"
+        vs_speed = 0.98
+        vs_steps = 24
         selected_xtts_voice = None
         vox_style_prompt = ""
         xtts_speed = 0.94
         edge_voice_choice = "ru-RU-DmitryNeural"
         edge_rate_choice = "-5%"
 
-        if use_voxcpm:
+        if use_voicestudio:
+            if is_vs_on:
+                st.success("🟢 **VoiceStudio сервер активен (`http://127.0.0.1:3900`)** — локальный OmniVoice на RTX 4060 Ti, без лимитов.")
+                vs_voices = vs_client.list_available_voices()
+                c_vs1, c_vs2 = st.columns([2, 1])
+                with c_vs1:
+                    if vs_voices:
+                        def_vs_idx = 0
+                        for idx_v, v_item in enumerate(vs_voices):
+                            if "narrator_calm" in v_item["name"].lower():
+                                def_vs_idx = idx_v
+                                break
+                        chosen_vs_idx = st.selectbox(
+                            "Клонированный голос в VoiceStudio:",
+                            range(len(vs_voices)),
+                            index=def_vs_idx,
+                            format_func=lambda i: f"🎙️ {vs_voices[i]['title']}",
+                            key="lore_vs_voice_select"
+                        )
+                        selected_vs_voice = vs_voices[chosen_vs_idx]["id"]
+                    else:
+                        st.warning("Профили в VoiceStudio не найдены — будет использован `narrator_calm_ru`.")
+                with c_vs2:
+                    vs_speed = st.slider(
+                        "Темп речи (VoiceStudio):",
+                        min_value=0.85,
+                        max_value=1.08,
+                        value=0.98,
+                        step=0.01,
+                        help="Эталонный голос уже спокойный — оптимально 0.96–1.00.",
+                        key="lore_vs_speed"
+                    )
+                    vs_steps = st.select_slider(
+                        "Качество проработки (steps):",
+                        options=[16, 24, 32],
+                        value=24,
+                        help="16 = быстрее, 24 = баланс, 32 = максимальная чистота.",
+                        key="lore_vs_steps"
+                    )
+            else:
+                st.warning("🔴 **VoiceStudio не запущен.** Откройте приложение `VoiceStudio` из меню «Пуск», чтобы заработал локальный сервер `:3900`.")
+
+        elif use_voxcpm:
             if is_vox_on:
                 v_info = vox_client.get_server_info()
                 loaded_tag = "в VRAM" if v_info.get("loaded") else "готов к автозагрузке"
@@ -578,7 +630,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             else:
                 st.warning("Главы в папке `chapters/` пока не созданы.")
 
-        btn_disabled = (use_xtts and not is_xtts_on) or (use_voxcpm and not is_vox_installed)
+        btn_disabled = (use_voicestudio and not is_vs_on) or (use_xtts and not is_xtts_on) or (use_voxcpm and not is_vox_installed)
         if st.button("🎙️ Запустить озвучку диктором", type="primary", use_container_width=True, disabled=btn_disabled):
             p_bar = st.progress(0.0)
             status_box = st.empty()
@@ -588,7 +640,18 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                     p_bar.progress(min(1.0, curr / max(1, total)))
                     status_box.text(f"{prefix_label}{preview}")
 
-                if use_voxcpm:
+                if use_voicestudio:
+                    vs_client.synthesize_to_file(
+                        text=raw_txt,
+                        output_path=dest_file,
+                        voice_sample_name=selected_vs_voice,
+                        language="ru",
+                        speed=vs_speed,
+                        num_step=vs_steps,
+                        resume_cache=True,
+                        progress_callback=_cb
+                    )
+                elif use_voxcpm:
                     vox_client.synthesize_to_file(
                         text=raw_txt,
                         output_path=dest_file,
