@@ -23,6 +23,100 @@ import config
 
 DEFAULT_VOICESTUDIO_URL = "http://127.0.0.1:3900"
 
+_ACCENTIZER = None
+_FANTASY_STRESS_OVERRIDES = {
+    "Илуватар": "Илува\u0301тар",
+    "Илуватара": "Илува\u0301тара",
+    "Илуватару": "Илува\u0301тару",
+    "Саурон": "Са\u0301урон",
+    "Саурона": "Са\u0301урона",
+    "Саурону": "Са\u0301урону",
+    "Сауроном": "Са\u0301уроном",
+    "Мелькор": "Ме\u0301лькор",
+    "Мелькора": "Ме\u0301лькора",
+    "Мелькору": "Ме\u0301лькору",
+    "Моргот": "Мо\u0301ргот",
+    "Моргота": "Мо\u0301ргота",
+    "Валинор": "Валино\u0301р",
+    "Валинора": "Валино\u0301ра",
+    "Валиноре": "Валино\u0301ре",
+    "Сильмариллион": "Сильмариллио\u0301н",
+    "Сильмариллы": "Сильмари\u0301ллы",
+    "Сильмарилл": "Сильмари\u0301лл",
+    "Нуменор": "Ну\u0301менор",
+    "Нуменора": "Ну\u0301менора",
+    "Нуменоре": "Ну\u0301меноре",
+    "Элронд": "Э\u0301лронд",
+    "Элронда": "Э\u0301лронда",
+    "Гэндальф": "Гэ\u0301ндальф",
+    "Гэндальфа": "Гэ\u0301ндальфа",
+    "Саруман": "Сарума\u0301н",
+    "Сарумана": "Сарума\u0301на",
+    "Галадриэль": "Галадриэ\u0301ль",
+    "Арагорн": "Араго\u0301рн",
+    "Арагорна": "Араго\u0301рна",
+    "Ривенделл": "Ри\u0301венделл",
+    "Ривенделле": "Ри\u0301венделле",
+    "Лотлориэн": "Лотлориэ\u0301н",
+    "Гондор": "Го\u0301ндор",
+    "Гондора": "Го\u0301ндора",
+    "Гондоре": "Го\u0301ндоре",
+    "Мордор": "Мо\u0301рдор",
+    "Мордора": "Мо\u0301рдора",
+    "Назгул": "Назгу\u0301л",
+    "Назгулы": "Назгу\u0301лы",
+    "Назгулов": "Назгу\u0301лов",
+    "Хогвартс": "Хо\u0301гвартс",
+    "Хогвартса": "Хо\u0301гвартса",
+    "Хогвартсе": "Хо\u0301гвартсе",
+    "Дамблдор": "Да\u0301мблдор",
+    "Дамблдора": "Да\u0301мблдора",
+    "Волан-де-Морт": "Волан-де-Мо\u0301рт",
+    "Волан-де-Морта": "Волан-де-Мо\u0301рта",
+    "Слизерин": "Сли\u0301зерин",
+    "Слизерина": "Сли\u0301зерина",
+    "Гриффиндор": "Гриффиндо\u0301р",
+    "Гриффиндора": "Гриффиндо\u0301ра",
+    "Пуффендуй": "Пуффенду\u0301й",
+    "Когтевран": "Когтевра\u0301н",
+    "Азкабан": "Азкаба\u0301н",
+    "Азкабане": "Азкаба\u0301не",
+    "Гринготтс": "Гри\u0301нготтс",
+    "Хогсмид": "Хо\u0301гсмид",
+    "Олливандер": "Оллива\u0301ндер",
+}
+
+
+def _get_accentizer():
+    global _ACCENTIZER
+    if _ACCENTIZER is None:
+        from ruaccent import RUAccent
+        acc = RUAccent()
+        acc.load(omograph_model_size="turbo3.1", use_dictionary=True, tiny_mode=False)
+        _ACCENTIZER = acc
+    return _ACCENTIZER
+
+
+def apply_russian_stresses(text: str) -> str:
+    """
+    Расставляет русские ударения через RUAccent + словарь имён Толкина/Гарри Поттера
+    в формате Unicode combining acute (\u0301), который точно понимает OmniVoice.
+    """
+    if not text or not text.strip():
+        return text
+    try:
+        acc = _get_accentizer()
+        stressed = acc.process_all(text)
+        stressed = re.sub(r"\+([аеёиоуыэюяАЕЁИОУЫЭЮЯ])", lambda m: m.group(1) + "\u0301", stressed)
+    except Exception:
+        stressed = text
+
+    for word, stressed_word in _FANTASY_STRESS_OVERRIDES.items():
+        # Убираем возможное автоударение внутри известного имени и ставим точное
+        pat = re.compile(r"(?<!\w)" + r"\u0301?".join(re.escape(ch) for ch in word) + r"\u0301?(?!\w)", re.IGNORECASE)
+        stressed = pat.sub(lambda m: stressed_word if m.group(0)[0].isupper() else stressed_word.lower(), stressed)
+    return stressed
+
 
 class VoiceStudioClient:
     def __init__(self, base_url: str = DEFAULT_VOICESTUDIO_URL):
@@ -165,6 +259,7 @@ class VoiceStudioClient:
         speed: float = 0.96,
         num_step: int = 24,
         resume_cache: bool = True,
+        auto_stress: bool = True,
         progress_callback: Optional[Callable[[int, int, str], None]] = None,
     ) -> Path:
         """
@@ -198,12 +293,13 @@ class VoiceStudioClient:
         total = len(chunks)
 
         for idx, chunk in enumerate(chunks):
-            sig = hashlib.md5(f"{voice_id}|{language}|{speed:.2f}|{num_step}|{chunk}".encode("utf-8")).hexdigest()[:12]
+            chunk_to_speak = apply_russian_stresses(chunk) if (auto_stress and language == "ru") else chunk
+            sig = hashlib.md5(f"{voice_id}|{language}|{speed:.2f}|{num_step}|{auto_stress}|{chunk_to_speak}".encode("utf-8")).hexdigest()[:12]
             part_wav = parts_dir / f"part_{idx:04d}_{sig}.wav"
 
             if not (resume_cache and part_wav.exists() and part_wav.stat().st_size > 1000):
                 self._synthesize_chunk(
-                    text=chunk,
+                    text=chunk_to_speak,
                     out_wav=part_wav,
                     voice_id=voice_id,
                     language=language,
