@@ -216,15 +216,36 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
     # =========================================================================
     with tab_chopper:
         st.subheader("🎬 2. Нарезка фильмов (Scene Chopper) & Библиотека сцен")
-        st.caption("Положите скачанные фильмы в папку `movies/` проекта (или укажите свою папку/файл ниже). Модуль автоматически пройдет по всему хронометражу каждого фильма, пропустит заставки и титры, обрежет черные полосы 2.39:1, уберет звук и применит защиту от Content ID.")
+        st.caption("Положите скачанные фильмы в папку нужной вселенной (`movies/lotr/` или `movies/harry_potter/`), либо укажите свой файл ниже. Нарезанные шоты автоматически сохранятся в отдельную папку отрывков.")
 
-        movies_folder = config.MOVIES_DIR
+        chop_universe = st.radio(
+            "Вселенная / папка для нарезки и хранения отрывков:",
+            [
+                "💍 Властелин Колец (movies/lotr → clips_library/lotr)",
+                "⚡ Гарри Поттер (movies/harry_potter → clips_library/harry_potter)",
+                "📂 Текущий проект (movies → clips/ проекта)",
+            ],
+            index=0,
+            horizontal=False,
+            key="chopper_universe_select"
+        )
+        if chop_universe.startswith("💍"):
+            movies_folder = config.MOVIES_DIR / "lotr"
+            target_clips_dir = config.BASE_DIR / "clips_library" / "lotr"
+        elif chop_universe.startswith("⚡"):
+            movies_folder = config.MOVIES_DIR / "harry_potter"
+            target_clips_dir = config.BASE_DIR / "clips_library" / "harry_potter"
+        else:
+            movies_folder = config.MOVIES_DIR
+            target_clips_dir = pm.clips_dir
+
         movies_folder.mkdir(parents=True, exist_ok=True)
+        target_clips_dir.mkdir(parents=True, exist_ok=True)
         detected_in_default = SceneChopper.find_movies_in_dir(movies_folder)
 
         st.info(
-            f"📂 **Самый удобный способ для 3 фильмов:** перетащите скачанные видеофайлы (`.mp4`, `.mkv`, `.avi`) "
-            f"в папку:\n`{movies_folder}`\n— они сразу появятся в списке ниже, и вы сможете нарезать все 3 фильма одной кнопкой!"
+            f"📂 **Папка исходных фильмов:** `{movies_folder}`\n\n"
+            f"🎞️ **Папка готовых отрывков:** `{target_clips_dir}`"
         )
 
         source_mode = st.radio(
@@ -314,7 +335,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
 
                             clips = chopper.batch_chop_movie(
                                 video_path=m_path,
-                                output_dir=pm.clips_dir,
+                                output_dir=target_clips_dir,
                                 min_clip_len=5.5,
                                 max_clip_len=11.5,
                                 max_total_clips=max_clips_to_cut,
@@ -325,15 +346,15 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                             grand_total_clips += len(clips)
 
                         prog_bar.progress(1.0)
-                        st.success(f"Готово! Из {total_movies} фильм(ов) успешно нарезано **{grand_total_clips} шотов** в папку `clips/`!")
+                        st.success(f"Готово! Из {total_movies} фильм(ов) успешно нарезано **{grand_total_clips} шотов** в папку `{target_clips_dir.name}/`!")
                         st.rerun()
                     except Exception as e:
                         st.error(f"Ошибка при нарезке фильма: {e}")
 
         # Библиотека уже нарезанных клипов
         st.divider()
-        st.markdown("### 🎞️ Библиотека доступных шотов проекта")
-        all_clips = sorted(pm.clips_dir.glob("*.mp4"))
+        st.markdown(f"### 🎞️ Библиотека доступных шотов (`{target_clips_dir}`)")
+        all_clips = sorted(target_clips_dir.glob("*.mp4"))
 
         if not all_clips:
             st.info("В библиотеке пока нет нарезанных клипов. Укажите файл фильма выше и нажмите «Нарезать фильм».")
@@ -830,7 +851,26 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             final_audio = pm.audio_dir / "sleep_lore_narration_full.mp3"
 
         editor = VideoEditor()
-        clips = sorted(pm.clips_dir.glob("*.mp4"))
+        montage_source = st.radio(
+            "Откуда брать нарезанные отрывки (шоты) для сборки:",
+            [
+                "📂 Клипы текущего проекта (clips/)",
+                "💍 Библиотека: Властелин Колец (clips_library/lotr/)",
+                "⚡ Библиотека: Гарри Поттер (clips_library/harry_potter/)",
+            ],
+            index=0,
+            horizontal=False,
+            key="montage_clips_source"
+        )
+        if montage_source.startswith("💍"):
+            montage_clips_dir = config.BASE_DIR / "clips_library" / "lotr"
+        elif montage_source.startswith("⚡"):
+            montage_clips_dir = config.BASE_DIR / "clips_library" / "harry_potter"
+        else:
+            montage_clips_dir = pm.clips_dir
+
+        montage_clips_dir.mkdir(parents=True, exist_ok=True)
+        clips = sorted(montage_clips_dir.glob("*.mp4"))
 
         c_stat1, c_stat2 = st.columns(2)
         with c_stat1:
@@ -841,7 +881,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 st.warning("⚠️ Аудиодорожка пока не создана во вкладке 3.")
 
         with c_stat2:
-            st.info(f"🎞️ Доступно шотов: **{len(clips)} шт** в папке `clips/`")
+            st.info(f"🎞️ Доступно шотов: **{len(clips)} шт** в `{montage_clips_dir}`")
 
         final_video_out = pm.project_dir / "final_sleep_lore_video.mp4"
 
@@ -877,7 +917,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 with st.spinner("Сборка длинного видеоролика с защитой от Content ID..."):
                     try:
                         editor.assemble_sleep_lore_timeline(
-                            clips_dir=pm.clips_dir,
+                            clips_dir=montage_clips_dir,
                             audio_path=final_audio,
                             output_path=final_video_out,
                             anti_content_id_frame=anti_cid_frame,
