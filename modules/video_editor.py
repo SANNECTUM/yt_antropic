@@ -257,24 +257,18 @@ class VideoEditor:
             current_dur += 10.0  # в среднем 10-12 сек на клип
             pool_idx += 1
 
-        # 3. Создаем concat-файл для FFmpeg
-        concat_file = output_path.parent / "temp_sleep_concat.txt"
-        lines = [f"file '{c.resolve().as_posix()}'" for c in playlist_clips]
-        concat_file.write_text("\n".join(lines), encoding="utf-8")
-
-        if progress_callback:
-            progress_callback(0.30, f"Сборка {len(playlist_clips)} фрагментов с защитой от Content ID...")
-
         default_bg = Path("assets/sleep_lore_bg.jpg")
         bg_file = bg_image_path if (bg_image_path and bg_image_path.exists()) else (default_bg if default_bg.exists() else None)
 
+        concat_file = output_path.parent / "temp_sleep_concat.txt"
+
         if anti_content_id_frame and bg_file:
+            import hashlib
             # Проверяем доступность аппаратного кодировщика NVIDIA NVENC (RTX 4060 Ti)
             use_nvenc = False
             try:
                 enc_res = subprocess.run([self.ffmpeg_exe, "-encoders"], capture_output=True, text=True, errors="ignore", timeout=5)
                 if "h264_nvenc" in enc_res.stdout:
-                    # Быстрая проверка реальной работы NVENC (на случай облака без GPU)
                     chk = subprocess.run(
                         [self.ffmpeg_exe, "-y", "-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.1", "-c:v", "h264_nvenc", "-f", "null", "-"],
                         capture_output=True, timeout=5
@@ -283,7 +277,16 @@ class VideoEditor:
             except Exception:
                 use_nvenc = False
 
-            # 4A. Сборка с атмосферным фоном 1920x1080 + большое яркое окно 1632x918 (85%) + зеркало + защита Content ID
+            bg_stat = bg_file.stat()
+            bg_sig = hashlib.md5(f"{bg_file.name}|{bg_stat.st_size}|{int(bg_stat.st_mtime)}|85_bright_v2".encode()).hexdigest()[:10]
+            framed_dir = output_path.parent / "render" / f"framed_clips_{bg_sig}"
+            framed_dir.mkdir(parents=True, exist_ok=True)
+
+            v_codec_args = (
+                ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "23"]
+                if use_nvenc
+                else ["-c:v", "libx264", "-preset", "superfast", "-crf", "23", "-threads", "0"]
+            )
             filter_complex = (
                 "[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080[bg];"
                 "[1:v]scale=1632:918:force_original_aspect_ratio=increase,crop=1632:918,"
@@ -292,28 +295,65 @@ class VideoEditor:
                 "vignette=PI/7[fg];"
                 "[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1[vout]"
             )
-            v_codec_args = (
-                ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "23"]
-                if use_nvenc
-                else ["-c:v", "libx264", "-preset", "superfast", "-crf", "23", "-threads", "0"]
-            )
+
+            # Определяем уникальные клипы, реально попавшие в плейлист
+            unique_needed = list(dict.fromkeys(playlist_clips))
+            framed_map: Dict[Path, Path] = {}
+            total_u = len(unique_needed)
+
+            for idx, src_clip in enumerate(unique_needed):
+                framed_clip = framed_dir / src_clip.name
+                if not (framed_clip.exists() and framed_clip.stat().st_size > 10000):
+                    if progress_callback:
+                        progress_callback(0.10 + 0.70 * (idx / max(total_u, 1)),
+                                          f"Оформление клипа {idx+1}/{total_u} ({'RTX GPU' if use_nvenc else 'CPU'}): {src_clip.name}")
+                    bake_cmd = [
+                        self.ffmpeg_exe, "-y",
+                        "-loop", "1", "-framerate", "24", "-i", str(bg_file),
+                        "-i", str(src_clip),
+                        "-filter_complex", filter_complex,
+                        "-map", "[vout]",
+                        *v_codec_args,
+                        "-r", "24",
+                        "-video_track_timescale", "12288",
+                        "-pix_fmt", "yuv420p",
+                        "-an",
+                        "-shortest",
+                        str(framed_clip)
+                    ]
+                    subprocess.run(bake_cmd, capture_output=True, errors="ignore")
+                if framed_clip.exists() and framed_clip.stat().st_size > 10000:
+                    framed_map[src_clip] = framed_clip
+
+            final_playlist = [framed_map[c] for c in playlist_clips if c in framed_map]
+            if not final_playlist:
+                raise RuntimeError("Не удалось подготовить клипы с фоном.")
+
+            lines = [f"file '{c.resolve().as_posix()}'" for c in final_playlist]
+            concat_file.write_text("\n".join(lines), encoding="utf-8")
+
+            if progress_callback:
+                progress_callback(0.85, f"Мгновенная склейка {len(final_playlist)} клипов (Stream Copy)...")
+
+            # Финальная склейка без перекодирования (-c:v copy) — занимает ~10-20 секунд!
             cmd = [
                 self.ffmpeg_exe, "-y",
-                "-loop", "1", "-framerate", "24", "-i", str(bg_file),
-                "-f", "concat", "-safe", "0", "-i", str(concat_file),
+                "-f", "concat",
+                "-safe", "0",
+                "-i", str(concat_file),
                 "-i", str(audio_path),
-                "-filter_complex", filter_complex,
-                "-map", "[vout]",
-                "-map", "2:a:0",
-                *v_codec_args,
+                "-c:v", "copy",
                 "-c:a", "aac",
                 "-b:a", "192k",
-                "-pix_fmt", "yuv420p",
                 "-shortest",
                 str(output_path)
             ]
         else:
             # 4B. Классическая полноэкранная сборка (без рамки)
+            lines = [f"file '{c.resolve().as_posix()}'" for c in playlist_clips]
+            concat_file.write_text("\n".join(lines), encoding="utf-8")
+            if progress_callback:
+                progress_callback(0.30, f"Склейка {len(playlist_clips)} фрагментов...")
             cmd = [
                 self.ffmpeg_exe, "-y",
                 "-f", "concat",
