@@ -385,12 +385,12 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         engine_choice = st.radio(
             "Движок синтеза речи:",
             [
+                "🔥 Локальный F5-TTS / XTTS (RTX 4060 Ti • Чистые русские ударения)",
                 "🎙️ VoiceStudio (OmniVoice • Мягкий клон эталона • RTX 4060 Ti)",
                 "🌟 OpenBMB VoxCPM 2 (48 kHz Studio Storytelling • RTX 4060 Ti)",
-                "🔥 Локальный F5-TTS / XTTS (RTX 4060 Ti • Обновлен без «С»)",
                 "⚡ Microsoft Edge-TTS (Облако • Резервный)"
             ],
-            index=0 if is_vs_on else 1,
+            index=0 if is_xtts_on else (1 if is_vs_on else 2),
             horizontal=False,
             key="lore_tts_engine_radio"
         )

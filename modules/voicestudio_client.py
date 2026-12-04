@@ -103,21 +103,16 @@ def _get_accentizer():
 
 def apply_russian_stresses(text: str) -> str:
     """
-    Расставляет русские ударения через RUAccent + словарь имён Толкина/Гарри Поттера
-    в формате Unicode combining acute (\u0301), который точно понимает OmniVoice.
+    Точечно расставляет русские ударения для имён Толкина и Гарри Поттера
+    в формате Unicode combining acute (\u0301).
+    Массовый RUAccent по всем словам отключён, так как избыточные \u0301
+    ломают субсловную токенизацию OmniVoice на окончаниях (напр. 'камней' -> 'камной').
     """
     if not text or not text.strip():
         return text
-    try:
-        acc = _get_accentizer()
-        stressed = acc.process_all(text)
-        stressed = re.sub(r"\+([аеёиоуыэюяАЕЁИОУЫЭЮЯ])", lambda m: m.group(1) + "\u0301", stressed)
-    except Exception:
-        stressed = text
-
+    stressed = text
     for word, stressed_word in _FANTASY_STRESS_OVERRIDES.items():
-        # Убираем возможное автоударение внутри известного имени и ставим точное
-        pat = re.compile(r"(?<!\w)" + r"\u0301?".join(re.escape(ch) for ch in word) + r"\u0301?(?!\w)", re.IGNORECASE)
+        pat = re.compile(r"(?<!\w)" + re.escape(word) + r"(?!\w)", re.IGNORECASE)
         stressed = pat.sub(lambda m: stressed_word if m.group(0)[0].isupper() else stressed_word.lower(), stressed)
     return stressed
 
