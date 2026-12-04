@@ -268,8 +268,8 @@ class SceneChopper:
                 # 3. Плавный Slow-Motion (меняет тайминги смены кадров)
                 f"setpts={pts_mult:.3f}*PTS",
                 "fps=24",
-                # 4. Ночной колоргрейдинг + лёгкое кинозерно
-                "eq=contrast=1.07:brightness=-0.04:saturation=0.85:gamma=0.96",
+                # 4. Слегка осветляем тени, чтобы тёмные сцены оставались хорошо читаемыми
+                "eq=contrast=1.05:brightness=0.02:saturation=0.92:gamma=1.05",
                 "setsar=1"
             ])
         else:

@@ -269,13 +269,13 @@ class VideoEditor:
         bg_file = bg_image_path if (bg_image_path and bg_image_path.exists()) else (default_bg if default_bg.exists() else None)
 
         if anti_content_id_frame and bg_file:
-            # 4A. Сборка с атмосферным фоном 1920x1080 + видео в рамке 1344x756 (70%) + зеркало + фильтр
+            # 4A. Сборка с атмосферным фоном 1920x1080 + большое яркое окно 1632x918 (85%) + зеркало + защита Content ID
             filter_complex = (
                 "[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080[bg];"
-                "[1:v]scale=1344:756:force_original_aspect_ratio=increase,crop=1344:756,"
-                "crop=iw*0.92:ih*0.92,scale=1344:756,hflip,"
-                "eq=contrast=1.08:brightness=-0.04:saturation=0.82:gamma=0.95,"
-                "noise=alls=4:allf=t,vignette=PI/4[fg];"
+                "[1:v]scale=1632:918:force_original_aspect_ratio=increase,crop=1632:918,"
+                "crop=iw*0.92:ih*0.92,scale=1632:918,hflip,"
+                "eq=contrast=1.06:brightness=0.06:saturation=0.92:gamma=1.15,"
+                "noise=alls=3:allf=t,vignette=PI/7[fg];"
                 "[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1[vout]"
             )
             cmd = [
