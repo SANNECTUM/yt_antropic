@@ -269,14 +269,33 @@ class VideoEditor:
         bg_file = bg_image_path if (bg_image_path and bg_image_path.exists()) else (default_bg if default_bg.exists() else None)
 
         if anti_content_id_frame and bg_file:
+            # Проверяем доступность аппаратного кодировщика NVIDIA NVENC (RTX 4060 Ti)
+            use_nvenc = False
+            try:
+                enc_res = subprocess.run([self.ffmpeg_exe, "-encoders"], capture_output=True, text=True, errors="ignore", timeout=5)
+                if "h264_nvenc" in enc_res.stdout:
+                    # Быстрая проверка реальной работы NVENC (на случай облака без GPU)
+                    chk = subprocess.run(
+                        [self.ffmpeg_exe, "-y", "-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.1", "-c:v", "h264_nvenc", "-f", "null", "-"],
+                        capture_output=True, timeout=5
+                    )
+                    use_nvenc = (chk.returncode == 0)
+            except Exception:
+                use_nvenc = False
+
             # 4A. Сборка с атмосферным фоном 1920x1080 + большое яркое окно 1632x918 (85%) + зеркало + защита Content ID
             filter_complex = (
                 "[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080[bg];"
                 "[1:v]scale=1632:918:force_original_aspect_ratio=increase,crop=1632:918,"
                 "crop=iw*0.92:ih*0.92,scale=1632:918,hflip,"
                 "eq=contrast=1.06:brightness=0.06:saturation=0.92:gamma=1.15,"
-                "noise=alls=3:allf=t,vignette=PI/7[fg];"
+                "vignette=PI/7[fg];"
                 "[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1[vout]"
+            )
+            v_codec_args = (
+                ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "23"]
+                if use_nvenc
+                else ["-c:v", "libx264", "-preset", "superfast", "-crf", "23", "-threads", "0"]
             )
             cmd = [
                 self.ffmpeg_exe, "-y",
@@ -286,10 +305,7 @@ class VideoEditor:
                 "-filter_complex", filter_complex,
                 "-map", "[vout]",
                 "-map", "2:a:0",
-                "-c:v", "libx264",
-                "-preset", "superfast",
-                "-crf", "23",
-                "-threads", "0",
+                *v_codec_args,
                 "-c:a", "aac",
                 "-b:a", "192k",
                 "-pix_fmt", "yuv420p",
