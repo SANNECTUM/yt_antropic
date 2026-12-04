@@ -95,8 +95,15 @@ class GeminiClient:
                             "❌ Ошибка региона Google AI Studio: 'User location is not supported'.\n"
                             "👉 Включите VPN или локальный прокси (xray/v2ray на порту 10808)."
                         )
-                    # Временные сетевые обрывы (Server disconnected, RemoteProtocolError, таймауты) — переподключаем клиент и повторяем
-                    if any(k in err_low for k in ["server disconnected", "remoteprotocol", "connection", "reset", "readerror", "eof", "timed out", "timeout", "500", "502", "503", "504", "unavailable"]):
+                    # Временные сетевые обрывы (Server disconnected, RemoteProtocolError, таймауты, WinError 10060) — переподключаем клиент и повторяем
+                    is_transient_net = isinstance(e, (httpx.TimeoutException, httpx.TransportError)) or any(
+                        k in err_low for k in [
+                            "server disconnected", "remoteprotocol", "connection", "reset",
+                            "readerror", "eof", "timed out", "timeout", "10060", "10054",
+                            "соединен", "500", "502", "503", "504", "unavailable"
+                        ]
+                    )
+                    if is_transient_net:
                         if attempt < 2:
                             try:
                                 self.client = genai.Client(
@@ -114,5 +121,11 @@ class GeminiClient:
                     raise last_error
 
         if last_error:
+            if isinstance(last_error, (httpx.ConnectTimeout, httpx.ConnectError)) or "10060" in str(last_error):
+                raise RuntimeError(
+                    "❌ Не удалось подключиться к Google Gemini API (таймаут соединения WinError 10060).\n"
+                    "👉 Проверь, что включён VPN или локальный прокси xray/v2ray (порт 10808 сейчас не отвечает), "
+                    "и повтори генерацию — уже готовые главы сохранятся."
+                ) from last_error
             raise last_error
         return ""

@@ -119,35 +119,45 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 delta=f"~{est_minutes // 60} ч {est_minutes % 60} мин усыпляющего голоса"
             )
 
-            col_all_gen, _ = st.columns([1, 2])
+            col_all_gen, col_all_opt = st.columns([1, 2])
+            with col_all_opt:
+                skip_existing_ch = st.checkbox("Пропускать уже написанные главы (продолжить с места обрыва)", value=True, key="lore_skip_existing_ch")
             with col_all_gen:
                 if st.button("⚡ Сгенерировать все главы по очереди", use_container_width=True):
-                    client = GeminiClient(model_name=model_name)
-                    lore_gen = LoreScriptGenerator(client)
-                    prog_bar = st.progress(0.0)
-                    status_text = st.empty()
+                    try:
+                        client = GeminiClient(model_name=model_name)
+                        lore_gen = LoreScriptGenerator(client)
+                        prog_bar = st.progress(0.0)
+                        status_text = st.empty()
 
-                    prev_summary = ""
-                    for c_idx, ch_info in enumerate(saved_outline):
-                        ch_num = ch_info.get("chapter_number", c_idx + 1)
-                        status_text.text(f"Написание Главы {ch_num}/{len(saved_outline)}: {ch_info.get('title', '')}...")
-                        prog_bar.progress(c_idx / len(saved_outline))
+                        prev_summary = ""
+                        for c_idx, ch_info in enumerate(saved_outline):
+                            ch_num = ch_info.get("chapter_number", c_idx + 1)
+                            ch_file = chapters_dir / f"chapter_{ch_num:02d}.txt"
+                            if skip_existing_ch and ch_file.exists() and ch_file.stat().st_size > 200:
+                                prev_summary = ch_info.get("summary", "")
+                                prog_bar.progress((c_idx + 1) / len(saved_outline))
+                                continue
 
-                        ch_text = lore_gen.generate_chapter_content(
-                            subject=user_subject,
-                            chapter_info=ch_info,
-                            full_outline=saved_outline,
-                            previous_chapter_summary=prev_summary,
-                            target_words=1800
-                        )
-                        ch_file = chapters_dir / f"chapter_{ch_num:02d}.txt"
-                        ch_file.write_text(ch_text, encoding="utf-8")
-                        prev_summary = ch_info.get("summary", "")
+                            status_text.text(f"Написание Главы {ch_num}/{len(saved_outline)}: {ch_info.get('title', '')}...")
+                            prog_bar.progress(c_idx / len(saved_outline))
 
-                    prog_bar.progress(1.0)
-                    status_text.text("Все главы успешно написаны!")
-                    st.success("Все главы сгенерированы и сохранены!")
-                    st.rerun()
+                            ch_text = lore_gen.generate_chapter_content(
+                                subject=user_subject,
+                                chapter_info=ch_info,
+                                full_outline=saved_outline,
+                                previous_chapter_summary=prev_summary,
+                                target_words=1800
+                            )
+                            ch_file.write_text(ch_text, encoding="utf-8")
+                            prev_summary = ch_info.get("summary", "")
+
+                        prog_bar.progress(1.0)
+                        status_text.text("Все главы успешно написаны!")
+                        st.success("Все главы сгенерированы и сохранены!")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Ошибка при генерации глав: {e}")
 
             # Просмотр и редактирование отдельных глав
             st.markdown("#### Главы по отдельности:")
