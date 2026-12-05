@@ -247,7 +247,8 @@ class SceneChopper:
         output_clip_path: Path,
         apply_anti_content_id: bool = True,
         slow_motion_factor: float = 0.85,
-        active_crop: Optional[str] = None
+        active_crop: Optional[str] = None,
+        crop_top_right_watermark: bool = False
     ) -> bool:
         """
         Вырезает фрагмент без звука и субтитров, убирает черные полосы 2.39:1
@@ -265,8 +266,8 @@ class SceneChopper:
                 # 1. Заполнение 16:9 Full HD без черных полос
                 "scale=1920:1080:force_original_aspect_ratio=increase",
                 "crop=1920:1080",
-                # 2. Зум 1.12x + зеркальное отражение (ломает пространственный отпечаток Content ID)
-                "crop=iw*0.88:ih*0.88",
+                # 2. Зум 1.12x + зеркальное отражение (при crop_top_right_watermark смещаем кроп, чтобы физически срезать логотип сверху справа)
+                "crop=iw*0.88:ih*0.88:0:ih*0.12" if crop_top_right_watermark else "crop=iw*0.88:ih*0.88",
                 "scale=1920:1080",
                 "hflip",
                 # 3. Плавный Slow-Motion (меняет тайминги смены кадров)
@@ -348,6 +349,7 @@ class SceneChopper:
         apply_anti_content_id: bool = True,
         category: str = "general",
         skip_start_sec: Optional[float] = None,
+        crop_top_right_watermark: bool = False,
         progress_callback: Optional[Callable[[int, int, str], None]] = None
     ) -> List[Dict[str, Any]]:
         """
@@ -399,7 +401,8 @@ class SceneChopper:
                 output_clip_path=clip_path,
                 apply_anti_content_id=apply_anti_content_id,
                 slow_motion_factor=0.85 if apply_anti_content_id else 1.0,
-                active_crop=active_crop
+                active_crop=active_crop,
+                crop_top_right_watermark=crop_top_right_watermark
             )
 
             if success:

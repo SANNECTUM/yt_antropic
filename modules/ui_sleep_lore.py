@@ -307,6 +307,12 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             )
         with c_chop3:
             anti_cid = st.checkbox("Защита Content ID (Slow-mo 0.85x, Зум 1.05x, Dark grade)", value=True)
+            crop_tr_watermark = st.checkbox(
+                "✂️ Срезать водяной знак сверху справа",
+                value=chop_universe.startswith("⚡"),
+                help="Смещает кроп к левому нижнему краю, физически вырезая логотип/водяной знак из правого верхнего угла без мыла.",
+                key="chopper_crop_tr_watermark"
+            )
             skip_start_min = st.number_input(
                 "Пропустить начало файла (мин):",
                 min_value=0,
@@ -351,6 +357,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                                 apply_anti_content_id=anti_cid,
                                 category=chosen_cat,
                                 skip_start_sec=float(skip_start_min * 60.0) if skip_start_min > 0 else None,
+                                crop_top_right_watermark=crop_tr_watermark,
                                 progress_callback=chop_callback
                             )
                             grand_total_clips += len(clips)
