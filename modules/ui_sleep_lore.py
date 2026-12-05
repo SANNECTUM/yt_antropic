@@ -333,7 +333,10 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             if not target_movie_files:
                 st.error("Сначала положите фильмы в папку `movies/` или укажите верный путь к папке/файлу.")
             else:
-                chopper = SceneChopper()
+                import importlib
+                import modules.scene_chopper
+                importlib.reload(modules.scene_chopper)
+                chopper = modules.scene_chopper.SceneChopper()
                 prog_bar = st.progress(0.0)
                 stat_label = st.empty()
                 total_movies = len(target_movie_files)
