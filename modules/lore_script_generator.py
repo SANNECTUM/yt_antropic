@@ -317,3 +317,61 @@ class LoreScriptGenerator:
                 "Rings of Power Elrond close up portrait",
             ],
         }
+
+    def generate_youtube_seo(
+        self,
+        outline_or_script: str,
+        chapter_timings: Optional[List[Dict[str, str]]] = None
+    ) -> Dict[str, str]:
+        """
+        Генерирует полное SEO-описание для YouTube (с таймкодами глав и хэштегами)
+        и список тегов до 480 символов строго по сценарию ролика.
+        """
+        timings_block = ""
+        if chapter_timings:
+            lines = [f"{c['time']} — {c['title']}" for c in chapter_timings]
+            timings_block = "\nТаймкоды глав (используй их ДОСЛОВНО в блоке таймкодов):\n" + "\n".join(lines)
+
+        prompt = f"""Проанализируй сценарий / план глав длинного усыпляющего видеоролика (формат Sleep Lore — «Засыпай под историю»):
+
+{outline_or_script[:5000]}
+{timings_block}
+
+Составь идеальное SEO-оформление для публикации на YouTube:
+1. title: цепляющий заголовок на русском языке (до 95 символов, например: «Засыпай под полную историю...»).
+2. description: атмосферное, грамотное описание для YouTube на русском языке:
+   - 2–3 тёплых предложения о чём эта история и для кого она (для крепкого сна, отдыха, фона под работу или учёбу);
+   - краткий абзац о главных событиях и персонажах именно из этого сценария (без спойлеров-кликбейта);
+   - если переданы таймкоды глав — вставь их списком под заголовком «⏳ Главы и таймкоды:»;
+   - в конце добавь 4–6 релевантных хэштегов (например: #лордлясна #властелинколец #гаррипоттер #историянаночь #аудиокнига).
+3. tags: строка поисковых тегов через запятую (строго на русском и 2–3 популярных на английском, БЕЗ символа #, суммарной длиной 350–470 символов — чтобы поместилось в лимит YouTube Studio 500 символов).
+
+Верни СТРОГО валидный JSON без пояснений:
+{{
+  "title": "...",
+  "description": "...",
+  "tags": "..."
+}}"""
+
+        raw = self.client.generate(prompt=prompt, temperature=0.5)
+        cleaned = re.sub(r"```json\s*", "", raw)
+        cleaned = re.sub(r"```", "", cleaned).strip()
+        try:
+            data = json.loads(cleaned)
+            if isinstance(data, dict) and "description" in data:
+                tags_str = str(data.get("tags", "")).strip()
+                if len(tags_str) > 490:
+                    tags_str = tags_str[:490].rsplit(",", 1)[0].strip()
+                return {
+                    "title": str(data.get("title", "")).strip(),
+                    "description": str(data.get("description", "")).strip(),
+                    "tags": tags_str,
+                }
+        except Exception:
+            pass
+
+        return {
+            "title": "Засыпай под полную историю (Sleep Lore)",
+            "description": "Погрузитесь в неспешное и уютное повествование для крепкого сна и отдыха.\n\n#историянаночь #лордлясна #аудиокнига",
+            "tags": "истории на ночь, лор для сна, засыпай под историю, аудиокнига на ночь, спокойная озвучка, фэнтези лор",
+        }

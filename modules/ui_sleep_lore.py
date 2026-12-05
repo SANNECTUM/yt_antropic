@@ -1026,6 +1026,86 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                     st.text_input("🎬 Рекомендуемое название для YouTube:", value=yt_title_val, key="lore_yt_title_preview")
 
         # -----------------------------------------------------------------
+        # БЛОК А2: ОПИСАНИЕ И ТЕГИ ДЛЯ YOUTUBE ПО СЦЕНАРИЮ (GEMINI)
+        # -----------------------------------------------------------------
+        with st.container(border=True):
+            st.markdown("### 📝 Описание, таймкоды и теги для YouTube (по сценарию)")
+            st.caption("ИИ проанализирует готовые главы/план и составит SEO-описание с точными таймкодами (если главы уже озвучены) и теги до 500 символов.")
+
+            seo_json_path = pm.project_dir / "youtube_seo.json"
+            seo_txt_path = pm.project_dir / "youtube_seo.txt"
+            if "lore_youtube_seo" not in st.session_state and seo_json_path.exists():
+                try:
+                    st.session_state["lore_youtube_seo"] = json.loads(seo_json_path.read_text(encoding="utf-8"))
+                except Exception:
+                    pass
+
+            if st.button("✨ Сгенерировать описание и теги по сценарию", use_container_width=True, key="btn_lore_yt_seo"):
+                outline_p = pm.project_dir / "lore_outline.json"
+                outline_list = []
+                if outline_p.exists():
+                    try:
+                        outline_list = json.loads(outline_p.read_text(encoding="utf-8"))
+                    except Exception:
+                        outline_list = []
+
+                ch_txts = sorted(pm.chapters_dir.glob("chapter_*.txt"))
+                parts_ctx = []
+                if outline_list:
+                    parts_ctx.append(json.dumps(outline_list, ensure_ascii=False, indent=2))
+                for f_ch in ch_txts[:12]:
+                    parts_ctx.append(f"=== {f_ch.stem} ===\n{f_ch.read_text(encoding='utf-8')[:600]}")
+                full_ctx = "\n\n".join(parts_ctx).strip() or pm.load_script()
+
+                if not full_ctx.strip():
+                    st.warning("Сначала составьте план или сгенерируйте главы во вкладке 1.")
+                else:
+                    # Считаем реальные таймкоды, если есть озвученные главы
+                    chapter_timings = []
+                    ch_audio_dir = pm.audio_dir / "chapters"
+                    if outline_list and ch_audio_dir.exists():
+                        ed = VideoEditor()
+                        cur_sec = 0.0
+                        for c_i, c_item in enumerate(outline_list):
+                            c_num = c_item.get("chapter_number", c_i + 1)
+                            c_mp3 = ch_audio_dir / f"chapter_{c_num:02d}.mp3"
+                            if c_mp3.exists():
+                                total_s = int(cur_sec)
+                                hh, rem = divmod(total_s, 3600)
+                                mm, ss = divmod(rem, 60)
+                                t_str = f"{hh}:{mm:02d}:{ss:02d}" if hh > 0 else f"{mm:02d}:{ss:02d}"
+                                chapter_timings.append({"time": t_str, "title": c_item.get("title", f"Глава {c_num}")})
+                                cur_sec += ed.get_audio_duration(c_mp3)
+
+                    with st.spinner("Генерация SEO-описания и тегов для YouTube..."):
+                        try:
+                            import importlib
+                            import modules.lore_script_generator
+                            importlib.reload(modules.lore_script_generator)
+                            client = GeminiClient(model_name=model_name)
+                            lore_gen_seo = modules.lore_script_generator.LoreScriptGenerator(client)
+                            seo_data = lore_gen_seo.generate_youtube_seo(full_ctx, chapter_timings=chapter_timings or None)
+                            st.session_state["lore_youtube_seo"] = seo_data
+                            seo_json_path.write_text(json.dumps(seo_data, ensure_ascii=False, indent=2), encoding="utf-8")
+                            seo_txt_path.write_text(
+                                f"ЗАГОЛОВОК:\n{seo_data.get('title', '')}\n\n"
+                                f"ОПИСАНИЕ:\n{seo_data.get('description', '')}\n\n"
+                                f"ТЕГИ:\n{seo_data.get('tags', '')}\n",
+                                encoding="utf-8"
+                            )
+                            st.success("Описание и теги готовы и сохранены в youtube_seo.txt!")
+                            st.rerun()
+                        except Exception as e:
+                            st.error(f"Ошибка генерации SEO: {e}")
+
+            seo_saved = st.session_state.get("lore_youtube_seo")
+            if seo_saved:
+                st.text_input("📌 Заголовок YouTube:", value=seo_saved.get("title", ""), key="lore_seo_title_out")
+                st.text_area("📄 Описание к ролику (скопируйте в YouTube Studio):", value=seo_saved.get("description", ""), height=220, key="lore_seo_desc_out")
+                tags_val = seo_saved.get("tags", "")
+                st.text_area(f"🏷️ Теги ({len(tags_val)} / 500 символов):", value=tags_val, height=90, key="lore_seo_tags_out")
+
+        # -----------------------------------------------------------------
         # БЛОК Б: ПОИСК КРУТЫХ ПОРТРЕТОВ ПЕРСОНАЖЕЙ И АРТОВ В СЕТИ
         # -----------------------------------------------------------------
         with st.expander("🔍 Найти крутые портреты персонажей / эпичный арт для обложки (Bing / Yandex)", expanded=True):
