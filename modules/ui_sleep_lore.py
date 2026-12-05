@@ -955,11 +955,11 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             st.video(str(final_video_out))
 
     # =========================================================================
-    # ВКЛАДКА 5: ОБЛОЖКИ (ЛОР ДЛЯ СНА)
+    # ВКЛАДКА 5: ОБЛОЖКИ (ЛОР ДЛЯ СНА) И YOUTUBE SEO
     # =========================================================================
     with tab_thumbs:
-        st.subheader("🖼️ 5. Генератор обложек в стиле «Лор для сна» (1280×720)")
-        st.caption("3 фирменных высококонверсионных стиля как на топовых каналах по Средиземью: «ЛОР для СНА» (2 портрета), «4 портрета с рваными краями» и «2 ЧАСА / 100 ФАКТОВ».")
+        st.subheader("🖼️ 5. Обложки и YouTube SEO (подстраивается под сценарий)")
+        st.caption("ИИ анализирует сценарий и главы текущего проекта, сам подбирает заголовок, описание с таймкодами, теги, запросы портретов и тексты для 3 фирменных стилей обложек (1280×720).")
 
         import importlib
         import modules.thumbnail_generator
@@ -975,49 +975,98 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         refs_dir = pm.project_dir / "thumbnails" / "sources"
         refs_dir.mkdir(parents=True, exist_ok=True)
 
+        cover_concepts_path = pm.project_dir / "cover_concepts.json"
+        seo_json_path = pm.project_dir / "youtube_seo.json"
+        seo_txt_path = pm.project_dir / "youtube_seo.txt"
+
+        # Сбрасываем кэш обложек/SEO при переключении на другой проект
+        cur_proj_key = str(pm.project_dir.resolve())
+        if st.session_state.get("_tab5_active_project") != cur_proj_key:
+            st.session_state["_tab5_active_project"] = cur_proj_key
+            for k_reset in [
+                "lore_cover_concepts", "lore_youtube_seo", "lore_img_search_q",
+                "lore_img_search_results", "lt1_w1", "lt1_w2", "lt1_w3",
+                "lt2_l1", "lt2_l2", "lt3_txt", "lore_yt_title_preview",
+                "lore_seo_title_out", "lore_seo_desc_out", "lore_seo_tags_out"
+            ]:
+                st.session_state.pop(k_reset, None)
+
+        if "lore_cover_concepts" not in st.session_state and cover_concepts_path.exists():
+            try:
+                loaded_cc = json.loads(cover_concepts_path.read_text(encoding="utf-8"))
+                st.session_state["lore_cover_concepts"] = loaded_cc
+                s1 = loaded_cc.get("style1", {})
+                s2 = loaded_cc.get("style2", {})
+                s3 = loaded_cc.get("style3", {})
+                if s1.get("top"): st.session_state["lt1_w1"] = s1["top"]
+                if s1.get("mid"): st.session_state["lt1_w2"] = s1["mid"]
+                if s1.get("bot"): st.session_state["lt1_w3"] = s1["bot"]
+                if s2.get("line1"): st.session_state["lt2_l1"] = s2["line1"]
+                if s2.get("line2"): st.session_state["lt2_l2"] = s2["line2"]
+                if s3.get("top_text"): st.session_state["lt3_txt"] = s3["top_text"]
+            except Exception:
+                pass
+
+        def _collect_project_script_context() -> str:
+            parts = []
+            outline_p = pm.project_dir / "lore_outline.json"
+            if outline_p.exists():
+                parts.append(outline_p.read_text(encoding="utf-8"))
+            for f_ch in sorted(pm.chapters_dir.glob("chapter_*.txt"))[:12]:
+                parts.append(f"=== {f_ch.stem} ===\n{f_ch.read_text(encoding='utf-8')[:600]}")
+            if not parts:
+                scr = pm.load_script()
+                if scr.strip():
+                    parts.append(scr[:4000])
+            if not parts:
+                subj = st.session_state.get("lore_subject_input", "").strip()
+                if subj and not subj.startswith("Напишите тему"):
+                    parts.append(subj)
+            return "\n\n".join(parts).strip()
+
         # -----------------------------------------------------------------
         # БЛОК А: АВТОПОДБОР ЗАГОЛОВКОВ И ЗАПРОСОВ ПО СМЫСЛУ РОЛИКА (GEMINI)
         # -----------------------------------------------------------------
         with st.container(border=True):
             st.markdown("### 🧠 Шаг 1: Смысл ролика → Подписи и идеи портретов (Gemini)")
-            st.caption("ИИ прочитает план глав (`lore_outline.json`) или сценарий и сам подберёт тематические надписи на обложку и 4 запроса для поиска крутых портретов персонажей.")
+            st.caption("ИИ прочитает план глав и сценарий этого проекта и сам подберёт тематические надписи на обложку и 4 запроса для поиска портретов персонажей.")
 
             c_ai_btn, c_ai_yt = st.columns([1.2, 2])
             with c_ai_btn:
                 if st.button("✨ Подобрать под смысл ролика", type="primary", use_container_width=True, key="btn_lore_ai_cover"):
-                    outline_p = pm.project_dir / "lore_outline.json"
-                    context_txt = ""
-                    if outline_p.exists():
-                        context_txt = outline_p.read_text(encoding="utf-8")
-                    else:
-                        context_txt = pm.load_script()
+                    context_txt = _collect_project_script_context()
                     if not context_txt.strip():
-                        context_txt = "Полная история Первой Эпохи Средиземья и Сильмариллиона: Моргот, Феанор, Сильмарили, Гондолин."
-                    with st.spinner("Анализ сюжета ролика и подбор упаковки..."):
-                        try:
-                            client = GeminiClient(model_name=model_name)
-                            lore_gen = LoreScriptGenerator(client)
-                            concepts = lore_gen.suggest_cover_concepts(context_txt)
-                            st.session_state["lore_cover_concepts"] = concepts
-                            s1 = concepts.get("style1", {})
-                            s2 = concepts.get("style2", {})
-                            s3 = concepts.get("style3", {})
-                            if s1.get("top"):
-                                st.session_state["lt1_w1"] = s1["top"]
-                            if s1.get("mid"):
-                                st.session_state["lt1_w2"] = s1["mid"]
-                            if s1.get("bot"):
-                                st.session_state["lt1_w3"] = s1["bot"]
-                            if s2.get("line1"):
-                                st.session_state["lt2_l1"] = s2["line1"]
-                            if s2.get("line2"):
-                                st.session_state["lt2_l2"] = s2["line2"]
-                            if s3.get("top_text"):
-                                st.session_state["lt3_txt"] = s3["top_text"]
-                            st.success("Подписи и запросы портретов обновлены под ваш ролик!")
-                            st.rerun()
-                        except Exception as e:
-                            st.error(f"Ошибка Gemini: {e}")
+                        st.warning("Сначала составьте план или сгенерируйте главы во вкладке 1.")
+                    else:
+                        with st.spinner("Анализ сюжета ролика и подбор упаковки..."):
+                            try:
+                                import importlib
+                                import modules.lore_script_generator
+                                importlib.reload(modules.lore_script_generator)
+                                client = GeminiClient(model_name=model_name)
+                                lore_gen = modules.lore_script_generator.LoreScriptGenerator(client)
+                                concepts = lore_gen.suggest_cover_concepts(context_txt)
+                                st.session_state["lore_cover_concepts"] = concepts
+                                cover_concepts_path.write_text(json.dumps(concepts, ensure_ascii=False, indent=2), encoding="utf-8")
+                                s1 = concepts.get("style1", {})
+                                s2 = concepts.get("style2", {})
+                                s3 = concepts.get("style3", {})
+                                if s1.get("top"):
+                                    st.session_state["lt1_w1"] = s1["top"]
+                                if s1.get("mid"):
+                                    st.session_state["lt1_w2"] = s1["mid"]
+                                if s1.get("bot"):
+                                    st.session_state["lt1_w3"] = s1["bot"]
+                                if s2.get("line1"):
+                                    st.session_state["lt2_l1"] = s2["line1"]
+                                if s2.get("line2"):
+                                    st.session_state["lt2_l2"] = s2["line2"]
+                                if s3.get("top_text"):
+                                    st.session_state["lt3_txt"] = s3["top_text"]
+                                st.success("Подписи и запросы портретов обновлены под ваш ролик!")
+                                st.rerun()
+                            except Exception as e:
+                                st.error(f"Ошибка Gemini: {e}")
 
             concepts_saved = st.session_state.get("lore_cover_concepts", {})
             with c_ai_yt:
@@ -1109,12 +1158,24 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         # БЛОК Б: ПОИСК КРУТЫХ ПОРТРЕТОВ ПЕРСОНАЖЕЙ И АРТОВ В СЕТИ
         # -----------------------------------------------------------------
         with st.expander("🔍 Найти крутые портреты персонажей / эпичный арт для обложки (Bing / Yandex)", expanded=True):
-            default_queries = concepts_saved.get("image_queries") or [
-                "Morgoth Melkor dark lord Tolkien art portrait",
-                "Rings of Power Sauron Annatar close up portrait",
-                "Rings of Power Galadriel close up portrait",
-                "Rings of Power Elrond close up portrait",
-            ]
+            ctx_low = (_collect_project_script_context() + " " + pm.project_dir.name).lower()
+            is_hp_proj = any(w in ctx_low for w in ["поттер", "хогвартс", "дамблдор", "снегг", "азкабан", "слизерин", "волан", "hp_"])
+            fallback_queries = (
+                [
+                    "Hogwarts castle night fantasy art",
+                    "Albus Dumbledore close up portrait",
+                    "Severus Snape close up portrait",
+                    "Voldemort Harry Potter dark fantasy portrait",
+                ]
+                if is_hp_proj
+                else [
+                    "Morgoth Melkor dark lord Tolkien art portrait",
+                    "Rings of Power Sauron Annatar close up portrait",
+                    "Rings of Power Galadriel close up portrait",
+                    "Rings of Power Elrond close up portrait",
+                ]
+            )
+            default_queries = concepts_saved.get("image_queries") or fallback_queries
 
             st.caption("Нажмите на любой запрос от ИИ (или введите свой) — найденные портреты можно в 1 клик сохранить для обложки:")
             q_btn_cols = st.columns(len(default_queries))
@@ -1201,7 +1262,15 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             key=lambda x: x.stat().st_mtime,
             reverse=True
         )
-        clip_thumbs = sorted((pm.clips_dir / "thumbs").glob("*.jpg")) if (pm.clips_dir / "thumbs").exists() else []
+        clip_thumbs = []
+        thumb_dirs_to_scan = [pm.clips_dir / "thumbs"]
+        if is_hp_proj:
+            thumb_dirs_to_scan.append(config.BASE_DIR / "clips_library" / "harry_potter" / "thumbs")
+        else:
+            thumb_dirs_to_scan.append(config.BASE_DIR / "clips_library" / "lotr" / "thumbs")
+        for td in thumb_dirs_to_scan:
+            if td.exists():
+                clip_thumbs.extend(sorted(td.glob("*.jpg"))[:60])
         all_candidates = source_files + clip_thumbs
 
         if not all_candidates:
@@ -1216,7 +1285,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 "Выберите стиль обложки:",
                 [
                     "👑 Стиль 1: 2 Персонажа + «ЛОР для СНА» (Золотая антиква по центру)",
-                    "🔥 Стиль 2: 4 Портрета с рваными швами + «ПОЛНАЯ ИСТОРИЯ / СИЛЬМАРИЛЛИОНА»",
+                    "🔥 Стиль 2: 4 Портрета с рваными швами + 2 строки заголовка",
                     "🎬 Стиль 3: 1 Крупный кадр + Красный заголовок сверху («2 ЧАСА» / «100 ФАКТОВ»)"
                 ],
                 key="lore_thumb_style_radio"
@@ -1271,7 +1340,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 with c_q1:
                     q_l1 = st.text_input("Верхняя белая строка:", value="ПОЛНАЯ ИСТОРИЯ", key="lt2_l1")
                 with c_q2:
-                    q_l2 = st.text_input("Нижняя красная строка:", value="СИЛЬМАРИЛЛИОНА", key="lt2_l2")
+                    q_l2 = st.text_input("Нижняя красная строка:", value="ТАЙНЫ ВСЕЛЕННОЙ", key="lt2_l2")
 
                 if st.button("✨ Сгенерировать обложку (Стиль 2)", type="primary", use_container_width=True):
                     out_p = thumbs_out_dir / "cover_lore_style2_quad.jpg"
