@@ -141,7 +141,7 @@ class SceneChopper:
             prev_gray = gray
 
             # Если кадр слишком черный (титры/затемнение) или произошла резкая смена плана — начинаем отсчет заново
-            if mean_brightness < 14.0 or diff > 28.0:
+            if mean_brightness < 10.0 or diff > 28.0:
                 seg_start = current_time
                 continue
 
@@ -157,6 +157,7 @@ class SceneChopper:
         min_scene_len_sec: float = 5.0,
         max_scene_len_sec: float = 11.0,
         target_clips: int = 40,
+        skip_start_sec: Optional[float] = None,
         progress_callback: Optional[Callable[[int, int, str], None]] = None
     ) -> List[Tuple[float, float]]:
         """
@@ -185,16 +186,19 @@ class SceneChopper:
                     break
             return results
 
-        # Для полнометражных фильмов: пропускаем заставку (первые 4%) и финальные титры (последние 10%)
-        usable_start = max(60.0, total_dur * 0.04)
-        usable_end = min(total_dur - 120.0, total_dur * 0.90)
+        # Для полнометражных фильмов и марафонов: разумный отступ (не более 5 мин по краям, либо ручной skip_start_sec)
+        if skip_start_sec is not None and skip_start_sec > 0:
+            usable_start = float(skip_start_sec)
+        else:
+            usable_start = min(300.0, max(60.0, total_dur * 0.04))
+        usable_end = max(usable_start + 60.0, total_dur - min(360.0, total_dur * 0.05))
         if usable_end <= usable_start + 60.0:
             usable_start = 10.0
             usable_end = max(20.0, total_dur - 10.0)
 
         usable_span = usable_end - usable_start
-        # Берем с запасом точек сэмплинга, чтобы отсеять темные/динамичные сцены
-        sample_points_count = int(target_clips * 1.5) + 6
+        # Берем с запасом 2.5x точек сэмплинга, чтобы на тёмных фильмах (Гарри Поттер) набрать 100% заказанных шотов
+        sample_points_count = int(target_clips * 2.5) + 12
         step_sec = usable_span / max(1, sample_points_count)
 
         cap = cv2.VideoCapture(str(video_path))
@@ -282,6 +286,21 @@ class SceneChopper:
 
         filter_str = ",".join(vf_filters)
 
+        use_nvenc = getattr(self, "_use_nvenc", None)
+        if use_nvenc is None:
+            use_nvenc = False
+            try:
+                chk = subprocess.run(
+                    [self.ffmpeg_exe, "-y", "-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.1", "-c:v", "h264_nvenc", "-f", "null", "-"],
+                    capture_output=True, timeout=5
+                )
+                use_nvenc = (chk.returncode == 0)
+            except Exception:
+                use_nvenc = False
+            self._use_nvenc = use_nvenc
+
+        v_enc = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "22"] if use_nvenc else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"]
+
         cmd = [
             self.ffmpeg_exe,
             "-y",
@@ -292,9 +311,7 @@ class SceneChopper:
             "-vf", filter_str,
             "-an",  # Полностью удаляем оригинальную звуковую дорожку фильма
             "-sn",  # Удаляем вшитые потоки субтитров из MKV
-            "-c:v", "libx264",
-            "-preset", "veryfast",
-            "-crf", "22",
+            *v_enc,
             "-pix_fmt", "yuv420p",
             str(output_clip_path)
         ]
@@ -330,6 +347,7 @@ class SceneChopper:
         max_total_clips: int = 50,
         apply_anti_content_id: bool = True,
         category: str = "general",
+        skip_start_sec: Optional[float] = None,
         progress_callback: Optional[Callable[[int, int, str], None]] = None
     ) -> List[Dict[str, Any]]:
         """
@@ -343,13 +361,15 @@ class SceneChopper:
         thumbs_dir.mkdir(parents=True, exist_ok=True)
 
         total_dur = self.get_video_duration(video_path)
-        active_crop = self.detect_active_crop(video_path, max(120.0, total_dur * 0.25))
+        probe_crop_sec = max(skip_start_sec + 60.0, 120.0) if (skip_start_sec and skip_start_sec > 0) else max(120.0, total_dur * 0.25)
+        active_crop = self.detect_active_crop(video_path, min(probe_crop_sec, max(30.0, total_dur * 0.5)))
 
         windows = self.detect_scenes_smart(
             video_path=video_path,
             min_scene_len_sec=min_clip_len,
             max_scene_len_sec=max_clip_len,
             target_clips=max_total_clips,
+            skip_start_sec=skip_start_sec,
             progress_callback=progress_callback
         )
 

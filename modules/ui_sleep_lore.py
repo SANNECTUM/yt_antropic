@@ -298,15 +298,24 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             )
         with c_chop2:
             max_clips_to_cut = st.slider(
-                "Шотов с КАЖДОГО фильма:",
+                "Шотов с КАЖДОГО файла:",
                 min_value=15,
-                max_value=120,
+                max_value=500,
                 value=50,
                 step=5,
-                help="50 шотов с каждого из 3 фильмов = 150 уникальных атмосферных планов (~28 минут уникального видеоряда без повторов)."
+                help="Для 1 фильма достаточно 50–80 шотов. Для длинного файла со всеми 8 частями сразу (18 часов) ставьте 350–450 шотов!"
             )
         with c_chop3:
             anti_cid = st.checkbox("Защита Content ID (Slow-mo 0.85x, Зум 1.05x, Dark grade)", value=True)
+            skip_start_min = st.number_input(
+                "Пропустить начало файла (мин):",
+                min_value=0,
+                max_value=60,
+                value=0,
+                step=1,
+                help="Если в начале файла есть лишний мультик/заставка — укажите сколько минут пропустить (например, 10).",
+                key="chopper_skip_start_min"
+            )
 
         btn_label = (
             f"🚀 Нарезать выбранные фильмы ({len(target_movie_files)} шт. × {max_clips_to_cut} шотов)"
@@ -341,6 +350,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                                 max_total_clips=max_clips_to_cut,
                                 apply_anti_content_id=anti_cid,
                                 category=chosen_cat,
+                                skip_start_sec=float(skip_start_min * 60.0) if skip_start_min > 0 else None,
                                 progress_callback=chop_callback
                             )
                             grand_total_clips += len(clips)
