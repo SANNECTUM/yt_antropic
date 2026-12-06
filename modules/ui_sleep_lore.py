@@ -265,6 +265,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             [
                 "💍 Властелин Колец (movies/lotr → clips_library/lotr)",
                 "⚡ Гарри Поттер (movies/harry_potter → clips_library/harry_potter)",
+                "🌌 Звёздные Войны (movies/star_wars → clips_library/star_wars)",
                 "📂 Текущий проект (movies → clips/ проекта)",
             ],
             index=0,
@@ -277,6 +278,9 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         elif chop_universe.startswith("⚡"):
             movies_folder = config.MOVIES_DIR / "harry_potter"
             target_clips_dir = config.BASE_DIR / "clips_library" / "harry_potter"
+        elif chop_universe.startswith("🌌"):
+            movies_folder = config.MOVIES_DIR / "star_wars"
+            target_clips_dir = config.BASE_DIR / "clips_library" / "star_wars"
         else:
             movies_folder = config.MOVIES_DIR
             target_clips_dir = pm.clips_dir
@@ -1012,6 +1016,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 "📂 Клипы текущего проекта (clips/)",
                 "💍 Библиотека: Властелин Колец (clips_library/lotr/)",
                 "⚡ Библиотека: Гарри Поттер (clips_library/harry_potter/)",
+                "🌌 Библиотека: Звёздные Войны (clips_library/star_wars/)",
             ],
             index=0 if (pm.project_dir / "art_scenes").exists() and any((pm.project_dir / "art_scenes").glob("*.*")) else 1,
             horizontal=False,
@@ -1025,6 +1030,8 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             montage_clips_dir = config.BASE_DIR / "clips_library" / "lotr"
         elif montage_source.startswith("⚡"):
             montage_clips_dir = config.BASE_DIR / "clips_library" / "harry_potter"
+        elif montage_source.startswith("🌌"):
+            montage_clips_dir = config.BASE_DIR / "clips_library" / "star_wars"
         else:
             montage_clips_dir = pm.clips_dir
 
@@ -1340,6 +1347,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         with st.expander("🔍 Найти крутые портреты персонажей / эпичный арт для обложки (Bing / Yandex)", expanded=True):
             ctx_low = (_collect_project_script_context() + " " + pm.project_dir.name).lower()
             is_hp_proj = any(w in ctx_low for w in ["поттер", "хогвартс", "дамблдор", "снегг", "азкабан", "слизерин", "волан", "hp_"])
+            is_sw_proj = any(w in ctx_low for w in ["звёздн", "звездн", "ситх", "джеда", "вейдер", "палпатин", "реван", "татуин", "корусант", "траун", "sw_", "star_wars"])
             fallback_queries = (
                 [
                     "Hogwarts castle night fantasy art",
@@ -1348,12 +1356,21 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                     "Voldemort Harry Potter dark fantasy portrait",
                 ]
                 if is_hp_proj
-                else [
-                    "Morgoth Melkor dark lord Tolkien art portrait",
-                    "Rings of Power Sauron Annatar close up portrait",
-                    "Rings of Power Galadriel close up portrait",
-                    "Rings of Power Elrond close up portrait",
-                ]
+                else (
+                    [
+                        "Darth Vader Mustafar close up portrait",
+                        "Obi-Wan Kenobi Tatooine close up portrait",
+                        "Darth Revan Old Republic fantasy portrait",
+                        "Grand Admiral Thrawn Star Wars portrait",
+                    ]
+                    if is_sw_proj
+                    else [
+                        "Morgoth Melkor dark lord Tolkien art portrait",
+                        "Rings of Power Sauron Annatar close up portrait",
+                        "Rings of Power Galadriel close up portrait",
+                        "Rings of Power Elrond close up portrait",
+                    ]
+                )
             )
             default_queries = concepts_saved.get("image_queries") or fallback_queries
 
@@ -1452,6 +1469,8 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         thumb_dirs_to_scan = [pm.clips_dir / "thumbs"]
         if is_hp_proj:
             thumb_dirs_to_scan.append(config.BASE_DIR / "clips_library" / "harry_potter" / "thumbs")
+        elif is_sw_proj:
+            thumb_dirs_to_scan.append(config.BASE_DIR / "clips_library" / "star_wars" / "thumbs")
         else:
             thumb_dirs_to_scan.append(config.BASE_DIR / "clips_library" / "lotr" / "thumbs")
         for td in thumb_dirs_to_scan:
