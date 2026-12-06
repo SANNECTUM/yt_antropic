@@ -9,6 +9,7 @@ modules/wiki_art_fetcher.py
 Работает через официальный MediaWiki API (api.php) без траты токенов на генерацию картинок.
 """
 
+import os
 import re
 import json
 import socket
@@ -39,12 +40,30 @@ BAD_FILENAME_PATTERNS = (
 
 
 class WikiArtFetcher:
-    @staticmethod
-    def _api_get(api_url: str, params: Dict[str, str], timeout: int = 12) -> Dict:
+    def __init__(self, proxy_url: Optional[str] = None):
+        self.proxy_url = (proxy_url or os.environ.get("WIKI_PROXY") or "").strip() or None
+
+    def _resolve_proxy(self) -> Optional[str]:
+        if self.proxy_url:
+            return self.proxy_url
+        try:
+            s = socket.socket()
+            s.settimeout(0.25)
+            ok = (s.connect_ex(("127.0.0.1", 10808)) == 0)
+            s.close()
+            if ok:
+                return "socks5://127.0.0.1:10808"
+        except Exception:
+            pass
+        return None
+
+    def _api_get(self, api_url: str, params: Dict[str, str], timeout: int = 12) -> Dict:
         qs = urllib.parse.urlencode(params)
-        req = urllib.request.Request(f"{api_url}?{qs}", headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8", errors="replace"))
+        proxy = self._resolve_proxy()
+        with httpx.Client(proxy=proxy, timeout=timeout, follow_redirects=True) as client:
+            resp = client.get(f"{api_url}?{qs}", headers={"User-Agent": USER_AGENT})
+            resp.raise_for_status()
+            return resp.json()
 
     @staticmethod
     def parse_wiki_url(url: str) -> Optional[Tuple[str, str]]:
@@ -148,18 +167,10 @@ class WikiArtFetcher:
             return out_path
 
         try:
-            use_proxy = False
-            try:
-                s = socket.socket()
-                s.settimeout(0.25)
-                use_proxy = (s.connect_ex(("127.0.0.1", 10808)) == 0)
-                s.close()
-            except Exception:
-                use_proxy = False
-
+            proxy = self._resolve_proxy()
             with httpx.Client(
-                proxy="socks5://127.0.0.1:10808" if use_proxy else None,
-                timeout=httpx.Timeout(6.0, connect=4.0),
+                proxy=proxy,
+                timeout=httpx.Timeout(10.0, connect=5.0),
                 follow_redirects=True,
             ) as client:
                 resp = client.get(img_url, headers={"User-Agent": USER_AGENT})

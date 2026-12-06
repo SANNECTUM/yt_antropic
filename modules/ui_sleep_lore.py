@@ -425,6 +425,12 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 key="wiki_art_topics_input"
             )
             max_per_topic = st.slider("Максимум артов с каждой статьи:", min_value=1, max_value=6, value=3, key="wiki_max_per_topic")
+            wiki_proxy_url = st.text_input(
+                "Прокси для Wiki/Fandom (опционально, например http://user:pass@ip:port или socks5://ip:port):",
+                value=os.environ.get("WIKI_PROXY", ""),
+                placeholder="http://login:pass@1.2.3.4:8080  или  socks5://127.0.0.1:10808",
+                key="wiki_art_proxy_input"
+            )
 
             if st.button("📥 Скачать арты с Wiki в проект", type="primary", use_container_width=True, key="btn_fetch_wiki_arts"):
                 lines = [ln.strip() for ln in wiki_topics_txt.splitlines() if ln.strip()]
@@ -434,7 +440,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                     import importlib
                     import modules.wiki_art_fetcher
                     importlib.reload(modules.wiki_art_fetcher)
-                    fetcher = modules.wiki_art_fetcher.WikiArtFetcher()
+                    fetcher = modules.wiki_art_fetcher.WikiArtFetcher(proxy_url=wiki_proxy_url.strip() or None)
                     p_wiki = st.progress(0.0)
                     s_wiki = st.empty()
 
