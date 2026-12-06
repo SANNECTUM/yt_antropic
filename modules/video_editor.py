@@ -242,17 +242,19 @@ class VideoEditor:
 
         # 2. Вычисление длительностей клипов и составление плейлиста
         import random
+        rng = random.SystemRandom()
         playlist_clips = []
         current_dur = 0.0
 
-        # Перемешиваем с фиксированным сидом для разнообразия, но повторяемости
+        # Каждый раз новый случайный порядок клипов (при этом кэш оформленных клипов сохраняется)
         shuffled_pool = list(all_clips)
-        random.seed(42)
-        random.shuffle(shuffled_pool)
+        rng.shuffle(shuffled_pool)
 
         pool_idx = 0
         est_clip_dur = float(max_clip_dur) if (max_clip_dur and max_clip_dur > 0) else 10.0
         while current_dur < (total_audio_sec + 30.0):
+            if pool_idx > 0 and pool_idx % len(shuffled_pool) == 0:
+                rng.shuffle(shuffled_pool)
             clip = shuffled_pool[pool_idx % len(shuffled_pool)]
             playlist_clips.append(clip)
             current_dur += est_clip_dur
@@ -518,14 +520,16 @@ class VideoEditor:
         if not baked_clips:
             raise RuntimeError("Не удалось анимировать ни одного арта для сборки.")
 
+        rng = random.SystemRandom()
         shuffled = list(baked_clips)
-        random.seed(42)
-        random.shuffle(shuffled)
+        rng.shuffle(shuffled)
 
         playlist: List[Path] = []
         cur_d = 0.0
         i_p = 0
         while cur_d < (total_audio_sec + slide_duration_sec):
+            if i_p > 0 and i_p % len(shuffled) == 0:
+                rng.shuffle(shuffled)
             playlist.append(shuffled[i_p % len(shuffled)])
             cur_d += slide_duration_sec
             i_p += 1
