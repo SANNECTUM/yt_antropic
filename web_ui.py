@@ -57,6 +57,21 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+# Защита входа по паролю/PIN (если задан WEB_UI_PASSWORD в .env)
+_ui_pass = (os.environ.get("WEB_UI_PASSWORD") or getattr(config, "WEB_UI_PASSWORD", "") or "").strip()
+if _ui_pass and not st.session_state.get("_ui_auth_ok"):
+    st.markdown("## 🔐 Доступ к YouTube Studio Assistant")
+    with st.form("ui_auth_form"):
+        entered_pass = st.text_input("Введите PIN / пароль (из .env):", type="password")
+        submitted = st.form_submit_button("Войти", type="primary")
+        if submitted:
+            if entered_pass == _ui_pass:
+                st.session_state["_ui_auth_ok"] = True
+                st.rerun()
+            else:
+                st.error("Неверный пароль.")
+    st.stop()
+
 st.title("🎬 YouTube Production Assistant")
 st.caption("Генератор сценариев удержания (Google Gemini) • Промпты для Nano Banana / Kling • Студийная озвучка (TTS) • Упаковка (CTR & Обложки)")
 
@@ -151,8 +166,9 @@ with st.sidebar:
 # Проверяем тип проекта: если Sleep Lore — отображаем специализированный интерфейс для длинных видео
 project_type = pm.get_project_type()
 if project_type == "sleep_lore":
-    from modules.ui_sleep_lore import render_sleep_lore_interface
-    render_sleep_lore_interface(pm, model_name)
+    import modules.ui_sleep_lore
+    importlib.reload(modules.ui_sleep_lore)
+    modules.ui_sleep_lore.render_sleep_lore_interface(pm, model_name)
     st.stop()
 
 tab_autopilot, tab_stepwise, tab_script, tab_prompts, tab_tts, tab_thumbnails, tab_files = st.tabs([
@@ -2301,18 +2317,40 @@ with tab_tts:
         with c_eng1:
             tts_engine_choice = st.radio(
                 "🎙️ Движок озвучки:",
-                ["🌟 Google AI Studio (Gemini 3.8 Flash TTS)", "⚡ Microsoft Edge TTS"],
+                [
+                    "🌟 OpenBMB VoxCPM 2 (48 kHz Storytelling • RTX 4060 Ti)",
+                    "🌟 Google AI Studio (Gemini 3.8 Flash TTS)",
+                    "⚡ Microsoft Edge TTS"
+                ],
                 index=0,
-                help="Google AI Studio TTS использует новейшие эмоциональные нейро-голоса Gemini (Charon, Fenrir, Puck и др.) с живой кинематографичной интонацией. Edge TTS — классический бас Дмитрия."
+                help="VoxCPM 2 — локальная студийная 48 kHz модель на вашей RTX 4060 Ti с клонированием голоса без лимитов. Gemini TTS — облачные голоса. Edge TTS — быстрый облачный резерв."
             )
+        is_voxcpm_engine = "VoxCPM" in tts_engine_choice
         is_gemini_engine = "Google" in tts_engine_choice
 
+        selected_vox_style = ""
         with c_eng2:
-            if is_gemini_engine:
+            if is_voxcpm_engine:
+                from modules.voxcpm_client import VoxCPMClient
+                vox_c = VoxCPMClient()
+                v_list = vox_c.list_available_voices()
+                voice_map = {f"🎙️ {v['title']} ({v['id']})": v['id'] for v in v_list} or {"dmitry_narrator.wav": "dmitry_narrator.wav"}
+                selected_voice_label = st.selectbox("Голос сказителя (assets/voices):", list(voice_map.keys()), index=0)
+                style_keys = list(VoxCPMClient.STYLE_PRESETS.keys())
+                sel_st = st.selectbox(
+                    "Манера подачи (Storytelling):",
+                    range(len(style_keys)),
+                    index=1,
+                    format_func=lambda i: VoxCPMClient.STYLE_PRESETS[style_keys[i]]["label"],
+                    key="main_vox_style_sel"
+                )
+                selected_vox_style = VoxCPMClient.STYLE_PRESETS[style_keys[sel_st]]["prompt"]
+                st.caption("🎧 *OpenBMB VoxCPM 2: студийные 48 кГц локально на RTX 4060 Ti, без лимитов и без артефактов склейки.*")
+            elif is_gemini_engine:
                 voices = TTSSynthesizer.list_available_gemini_voices()
                 voice_map = {f"{v['name']}": v['id'] for v in voices}
                 selected_voice_label = st.selectbox("Голос Gemini (Google AI Studio):", list(voice_map.keys()), index=0)
-                st.caption("ℹ️ *Бесплатный тариф Google AI Studio имеет суточный лимит 10 запросов на аудио. Для безлимитной озвучки без ограничений используйте Edge TTS.*")
+                st.caption("ℹ️ *Бесплатный тариф Google AI Studio имеет суточный лимит 10 запросов на аудио. Для безлимитной озвучки без ограничений используйте VoxCPM 2 или Edge TTS.*")
             else:
                 voices = TTSSynthesizer.list_available_russian_voices()
                 voice_map = {f"{v['name']}": v['id'] for v in voices}
@@ -2437,13 +2475,35 @@ with tab_tts:
                     st.error(f"Ошибка двойной озвучки: {e}")
                 st.stop()
 
-            selected_engine = "gemini" if is_gemini_engine else "edge"
-            try:
-                tts = TTSSynthesizer(voice=selected_voice_id, concurrency=tts_concurrency, engine=selected_engine)
-            except TypeError:
-                tts = TTSSynthesizer(voice=selected_voice_id)
-                tts.engine = selected_engine
-                tts.concurrency = tts_concurrency
+            if is_voxcpm_engine:
+                from modules.voxcpm_client import VoxCPMClient
+
+                class _VoxTTSAdapter:
+                    def __init__(self, voice_name: str, style_pr: str):
+                        self.client = VoxCPMClient()
+                        self.voice_name = voice_name
+                        self.style_pr = style_pr
+
+                    def synthesize_to_file(self, txt: str, out_p: Path, progress_callback=None, use_cache: bool = True):
+                        return self.client.synthesize_to_file(
+                            text=txt,
+                            output_path=out_p,
+                            voice_sample_name=self.voice_name,
+                            style_prompt=self.style_pr,
+                            speed=0.98,
+                            resume_cache=use_cache,
+                            progress_callback=progress_callback
+                        )
+
+                tts = _VoxTTSAdapter(selected_voice_id, selected_vox_style)
+            else:
+                selected_engine = "gemini" if is_gemini_engine else "edge"
+                try:
+                    tts = TTSSynthesizer(voice=selected_voice_id, concurrency=tts_concurrency, engine=selected_engine)
+                except TypeError:
+                    tts = TTSSynthesizer(voice=selected_voice_id)
+                    tts.engine = selected_engine
+                    tts.concurrency = tts_concurrency
 
             if "тестовый фрагмент" in tts_mode:
                 words_list = voiceover_text.split()
