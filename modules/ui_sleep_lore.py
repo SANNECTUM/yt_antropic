@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import random
 from pathlib import Path
@@ -125,6 +126,32 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             col_all_gen, col_all_opt = st.columns([1, 2])
             with col_all_opt:
                 skip_existing_ch = st.checkbox("Пропускать уже написанные главы (продолжить с места обрыва)", value=True, key="lore_skip_existing_ch")
+                use_human_pro = st.checkbox(
+                    "🧠 Живой авторский стиль (факты из Wiki + проход редактора против ИИ-штампов)",
+                    value=True,
+                    key="lore_human_pro_style",
+                    help="Подтягивает реальные детали с Fandom Wiki и прогоняет каждую главу через редактора, убирая шаблонные ИИ-фразы."
+                )
+
+            def _get_chapter_wiki_ctx(ch_title_str: str) -> str:
+                if not use_human_pro:
+                    return ""
+                try:
+                    import importlib
+                    import modules.wiki_art_fetcher
+                    importlib.reload(modules.wiki_art_fetcher)
+                    uni = "harry_potter" if (
+                        selected_preset_key.startswith("hp_")
+                        or any(w in (user_subject + " " + pm.project_dir.name).lower() for w in ["поттер", "хогвартс", "дамблдор", "снегг", "азкабан", "слизерин", "волан", "hp_"])
+                    ) else "lotr"
+                    # Берём ключевые слова из названия главы и темы
+                    raw_topics = [t.strip() for t in re.split(r"[,:;—–\-\(\)]", ch_title_str) if len(t.strip()) >= 4][:3]
+                    if not raw_topics:
+                        raw_topics = [user_subject[:60]]
+                    return modules.wiki_art_fetcher.WikiArtFetcher().fetch_lore_summary(raw_topics, universe=uni)
+                except Exception:
+                    return ""
+
             with col_all_gen:
                 if st.button("⚡ Сгенерировать все главы по очереди", use_container_width=True):
                     try:
@@ -148,12 +175,15 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                             status_text.text(f"Написание Главы {ch_num}/{len(saved_outline)}: {ch_info.get('title', '')}...")
                             prog_bar.progress(c_idx / len(saved_outline))
 
+                            wiki_ctx = _get_chapter_wiki_ctx(ch_info.get("title", ""))
                             ch_text = lore_gen.generate_chapter_content(
                                 subject=user_subject,
                                 chapter_info=ch_info,
                                 full_outline=saved_outline,
                                 previous_chapter_summary=prev_summary,
-                                target_words=1800
+                                target_words=1800,
+                                wiki_lore_context=wiki_ctx,
+                                human_polish=use_human_pro,
                             )
                             ch_file.write_text(ch_text, encoding="utf-8")
                             prev_summary = ch_info.get("summary", "")
@@ -186,12 +216,15 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                             importlib.reload(modules.lore_script_generator)
                             client = GeminiClient(model_name=model_name)
                             lore_gen = modules.lore_script_generator.LoreScriptGenerator(client)
+                            wiki_ctx = _get_chapter_wiki_ctx(ch_info.get("title", ""))
                             ch_text = lore_gen.generate_chapter_content(
                                 subject=user_subject,
                                 chapter_info=ch_info,
                                 full_outline=saved_outline,
                                 previous_chapter_summary=None,
-                                target_words=1800
+                                target_words=1800,
+                                wiki_lore_context=wiki_ctx,
+                                human_polish=use_human_pro,
                             )
                             ch_file.write_text(ch_text, encoding="utf-8")
                             st.success(f"Глава {ch_num} сохранена!")

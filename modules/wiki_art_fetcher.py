@@ -270,3 +270,72 @@ class WikiArtFetcher:
         if progress_callback:
             progress_callback(1.0, f"Скачано {len(saved_files)} артов в {dest_dir.name}/")
         return saved_files
+
+    def fetch_lore_summary(
+        self,
+        topics: List[str],
+        universe: str = "lotr",
+        max_chars_per_topic: int = 1400,
+        max_total_chars: int = 5500,
+    ) -> str:
+        """
+        Вытягивает реальные текстовые факты и детали из статей Fandom Wiki (api.php)
+        для опоры сценариста — чтобы текст опирался на конкретный лор, а не на общие фразы ИИ.
+        """
+        apis = (
+            [WIKI_APIS["hp_ru"], WIKI_APIS["hp_en"]]
+            if universe == "harry_potter"
+            else [WIKI_APIS["lotr_ru"], WIKI_APIS["lotr_en"]]
+        )
+        blocks: List[str] = []
+        total_len = 0
+
+        for topic in topics:
+            topic = topic.strip()
+            if not topic or total_len >= max_total_chars:
+                continue
+            for api_url in apis:
+                try:
+                    title = topic
+                    data = self._api_get(api_url, {
+                        "action": "query",
+                        "titles": title,
+                        "redirects": "1",
+                        "prop": "extracts",
+                        "explaintext": "1",
+                        "exchars": str(max_chars_per_topic),
+                        "format": "json",
+                    }, timeout=8)
+                    pages = data.get("query", {}).get("pages", {})
+                    extract = ""
+                    for p in pages.values():
+                        if p.get("extract"):
+                            extract = str(p["extract"]).strip()
+                            title = str(p.get("title", title))
+                            break
+                    if not extract:
+                        found = self.search_page_title(api_url, topic)
+                        if found:
+                            data2 = self._api_get(api_url, {
+                                "action": "query",
+                                "titles": found,
+                                "redirects": "1",
+                                "prop": "extracts",
+                                "explaintext": "1",
+                                "exchars": str(max_chars_per_topic),
+                                "format": "json",
+                            }, timeout=8)
+                            for p in data2.get("query", {}).get("pages", {}).values():
+                                if p.get("extract"):
+                                    extract = str(p["extract"]).strip()
+                                    title = str(p.get("title", found))
+                                    break
+                    if extract and len(extract) > 120:
+                        snippet = f"[{title}]\n{extract[:max_chars_per_topic]}"
+                        blocks.append(snippet)
+                        total_len += len(snippet)
+                        break
+                except Exception:
+                    continue
+
+        return "\n\n".join(blocks)
