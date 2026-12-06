@@ -232,15 +232,17 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
 
                 if has_content:
                     with st.expander(f"Просмотр текста главы #{ch_num}"):
+                        ch_mtime = int(ch_file.stat().st_mtime)
                         edited_ch = st.text_area(
                             f"Текст главы {ch_num}",
                             value=ch_file.read_text(encoding="utf-8"),
                             height=250,
-                            key=f"ch_text_area_{ch_num}"
+                            key=f"ch_text_area_{pm.project_dir.name}_{ch_num}_{ch_mtime}"
                         )
                         if st.button(f"Сохранить изменения #{ch_num}", key=f"btn_save_ch_{ch_num}"):
                             ch_file.write_text(edited_ch, encoding="utf-8")
                             st.success("Сохранено!")
+                            st.rerun()
 
             # Склейка в единый сценарий
             st.divider()
