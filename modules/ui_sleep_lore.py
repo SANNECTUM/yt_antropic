@@ -1400,9 +1400,15 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             key="lore_thumb_uploader"
         )
         if uploaded_imgs:
+            new_cnt = 0
             for uf in uploaded_imgs:
-                (refs_dir / uf.name).write_bytes(uf.getvalue())
-            st.success(f"Загружено {len(uploaded_imgs)} исходников в `thumbnails/sources/`")
+                dest_u = refs_dir / uf.name
+                raw_u = uf.getvalue()
+                if not (dest_u.exists() and dest_u.stat().st_size == len(raw_u)):
+                    dest_u.write_bytes(raw_u)
+                    new_cnt += 1
+            if new_cnt > 0:
+                st.success(f"Загружено {new_cnt} новых исходников в `thumbnails/sources/`")
 
         source_files = sorted(
             [f for f in refs_dir.iterdir() if f.is_file() and f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")],
@@ -1423,10 +1429,11 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         if not all_candidates:
             st.info("Загрузите 1–4 портрета персонажей выше (или нарежьте фильм во вкладке 2), чтобы собрать обложки.")
         else:
-            cand_labels = [
-                f"{'📌 ' if f.parent == refs_dir else '🎬 '}{f.name}"
+            cand_paths = [str(f) for f in all_candidates]
+            cand_label_map = {
+                str(f): f"{'📌 ' if f.parent == refs_dir else '🎬 '}{f.name}"
                 for f in all_candidates
-            ]
+            }
 
             thumb_style = st.radio(
                 "Выберите стиль обложки:",
@@ -1441,11 +1448,11 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             if thumb_style.startswith("👑"):
                 c_t1, c_t2 = st.columns(2)
                 with c_t1:
-                    idx_l = st.selectbox("Левый персонаж:", range(len(all_candidates)), index=0, format_func=lambda i: cand_labels[i], key="lt1_left")
-                    st.image(str(all_candidates[idx_l]), width=260)
+                    path_l = st.selectbox("Левый персонаж:", cand_paths, index=0, format_func=lambda p: cand_label_map.get(p, p), key="lt1_left_path")
+                    st.image(path_l, width=260)
                 with c_t2:
-                    idx_r = st.selectbox("Правый персонаж:", range(len(all_candidates)), index=min(1, len(all_candidates)-1), format_func=lambda i: cand_labels[i], key="lt1_right")
-                    st.image(str(all_candidates[idx_r]), width=260)
+                    path_r = st.selectbox("Правый персонаж:", cand_paths, index=min(1, len(cand_paths)-1), format_func=lambda p: cand_label_map.get(p, p), key="lt1_right_path")
+                    st.image(path_r, width=260)
 
                 c_w1, c_w2, c_w3 = st.columns(3)
                 with c_w1:
@@ -1458,8 +1465,8 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 if st.button("✨ Сгенерировать обложку (Стиль 1)", type="primary", use_container_width=True):
                     out_p = thumbs_out_dir / "cover_lore_style1_dual.jpg"
                     create_sleep_lore_thumb_1_dual(
-                        str(all_candidates[idx_l]),
-                        str(all_candidates[idx_r]),
+                        path_l,
+                        path_r,
                         str(out_p),
                         top_word=w_top,
                         mid_word=w_mid,
@@ -1473,15 +1480,15 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 chosen_quad = []
                 for qi in range(4):
                     with q_cols[qi]:
-                        q_idx = st.selectbox(
+                        q_path = st.selectbox(
                             f"Кадр #{qi+1}:",
-                            range(len(all_candidates)),
-                            index=min(qi, len(all_candidates) - 1),
-                            format_func=lambda i: cand_labels[i],
-                            key=f"lt2_q_{qi}"
+                            cand_paths,
+                            index=min(qi, len(cand_paths) - 1),
+                            format_func=lambda p: cand_label_map.get(p, p),
+                            key=f"lt2_q_path_{qi}"
                         )
-                        st.image(str(all_candidates[q_idx]), use_container_width=True)
-                        chosen_quad.append(str(all_candidates[q_idx]))
+                        st.image(q_path, use_container_width=True)
+                        chosen_quad.append(q_path)
 
                 c_q1, c_q2 = st.columns(2)
                 with c_q1:
@@ -1496,13 +1503,13 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                     st.rerun()
 
             else:
-                idx_h = st.selectbox("Главный кадр / персонаж:", range(len(all_candidates)), index=0, format_func=lambda i: cand_labels[i], key="lt3_hero")
-                st.image(str(all_candidates[idx_h]), width=360)
+                path_h = st.selectbox("Главный кадр / персонаж:", cand_paths, index=0, format_func=lambda p: cand_label_map.get(p, p), key="lt3_hero_path")
+                st.image(path_h, width=360)
                 hero_txt = st.text_input("Крупный заголовок сверху:", value="2 ЧАСА", key="lt3_txt")
 
                 if st.button("✨ Сгенерировать обложку (Стиль 3)", type="primary", use_container_width=True):
                     out_p = thumbs_out_dir / "cover_lore_style3_hero.jpg"
-                    create_sleep_lore_thumb_3_hero(str(all_candidates[idx_h]), str(out_p), top_text=hero_txt)
+                    create_sleep_lore_thumb_3_hero(path_h, str(out_p), top_text=hero_txt)
                     st.success("Обложка создана!")
                     st.rerun()
 
