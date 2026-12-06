@@ -390,11 +390,93 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                     idx = i + j
                     if idx < len(all_clips):
                         c_file = all_clips[idx]
-                        thumb = pm.clips_dir / "thumbs" / f"{c_file.stem}.jpg"
+                        thumb = target_clips_dir / "thumbs" / f"{c_file.stem}.jpg"
                         with row_cols[j]:
                             if thumb.exists():
                                 st.image(str(thumb), use_container_width=True)
                             st.caption(f"📹 {c_file.name}")
+
+        # -----------------------------------------------------------------
+        # БЛОК В: АРТЫ С WIKI / FANDOM (0% CONTENT ID, БЕЗ ТРАТЫ ТОКЕНОВ)
+        # -----------------------------------------------------------------
+        st.divider()
+        with st.expander("🖼️ Арты с Wiki / Fandom (0% Content ID, без генерации ИИ и траты токенов)", expanded=True):
+            st.caption("Скачивает готовые иллюстрации из энциклопедий (lotr.fandom.com, shadowofwar.fandom.com, harrypotter.fandom.com) в папку `art_scenes/` проекта.")
+            art_scenes_dir = pm.project_dir / "art_scenes"
+            art_scenes_dir.mkdir(parents=True, exist_ok=True)
+
+            is_hp_wiki = any(w in pm.project_dir.name.lower() for w in ["hp", "potter", "hogwarts"])
+            wiki_uni = st.radio(
+                "База Wiki для поиска:",
+                ["💍 Властелин Колец (lotr.fandom + shadowofwar)", "⚡ Гарри Поттер (harrypotter.fandom)"],
+                index=1 if is_hp_wiki else 0,
+                horizontal=True,
+                key="wiki_art_universe"
+            )
+            default_wiki_topics = (
+                "Хогвартс\nГодрик Гриффиндор\nСалазар Слизерин\nКандида Когтевран\nПенелопа Пуффендуй\nАльбус Дамблдор\nЗапретный лес"
+                if wiki_uni.startswith("⚡")
+                else "Эру Илуватар\nАйнулиндалэ\nМелькор\nВалинор\nСильмариллы\nГондолин\nБерен и Лутиэн\nНуменор"
+            )
+            wiki_topics_txt = st.text_area(
+                "Список тем/персонажей ИЛИ прямых ссылок на статьи Wiki (каждая с новой строки):",
+                value=default_wiki_topics,
+                height=130,
+                key="wiki_art_topics_input"
+            )
+            max_per_topic = st.slider("Максимум артов с каждой статьи:", min_value=1, max_value=6, value=3, key="wiki_max_per_topic")
+
+            if st.button("📥 Скачать арты с Wiki в проект", type="primary", use_container_width=True, key="btn_fetch_wiki_arts"):
+                lines = [ln.strip() for ln in wiki_topics_txt.splitlines() if ln.strip()]
+                if not lines:
+                    st.warning("Введите хотя бы одну тему или ссылку на статью Wiki.")
+                else:
+                    import importlib
+                    import modules.wiki_art_fetcher
+                    importlib.reload(modules.wiki_art_fetcher)
+                    fetcher = modules.wiki_art_fetcher.WikiArtFetcher()
+                    p_wiki = st.progress(0.0)
+                    s_wiki = st.empty()
+
+                    def _w_cb(pct, msg):
+                        p_wiki.progress(min(1.0, pct))
+                        s_wiki.text(msg)
+
+                    with st.spinner("Загрузка крупных иллюстраций со страниц Wiki..."):
+                        saved_arts = fetcher.fetch_arts_for_topics(
+                            topics_or_urls=lines,
+                            dest_dir=art_scenes_dir,
+                            universe="harry_potter" if wiki_uni.startswith("⚡") else "lotr",
+                            max_per_topic=max_per_topic,
+                            progress_callback=_w_cb
+                        )
+                    st.success(f"Готово! В `art_scenes/` добавлено {len(saved_arts)} артов.")
+                    st.rerun()
+
+            art_uploads = st.file_uploader(
+                "Или загрузите свои арты/картины (.jpg / .png / .webp) в `art_scenes/`:",
+                type=["jpg", "jpeg", "png", "webp"],
+                accept_multiple_files=True,
+                key="art_scenes_uploader"
+            )
+            if art_uploads:
+                for au in art_uploads:
+                    (art_scenes_dir / au.name).write_bytes(au.getvalue())
+                st.success(f"Добавлено {len(art_uploads)} изображений!")
+
+            existing_arts = sorted([
+                f for f in art_scenes_dir.iterdir()
+                if f.is_file() and f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
+            ])
+            if existing_arts:
+                st.success(f"В папке `art_scenes/` сейчас **{len(existing_arts)} артов** (хватит для сборки без единого кадра из фильма!).")
+                a_cols = st.columns(4)
+                for a_i, a_file in enumerate(existing_arts[:24]):
+                    with a_cols[a_i % 4]:
+                        st.image(str(a_file), use_container_width=True)
+                        if st.button("🗑️ Убрать", key=f"del_art_{a_file.name}", use_container_width=True):
+                            a_file.unlink(missing_ok=True)
+                            st.rerun()
 
     # =========================================================================
     # ВКЛАДКА 3: ОЗВУЧКА & ЭМБИЕНТ
@@ -870,18 +952,27 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         if not final_audio.exists():
             final_audio = pm.audio_dir / "sleep_lore_narration_full.mp3"
 
-        editor = VideoEditor()
+        import importlib
+        import modules.video_editor
+        importlib.reload(modules.video_editor)
+        editor = modules.video_editor.VideoEditor()
+
         montage_source = st.radio(
-            "Откуда брать нарезанные отрывки (шоты) для сборки:",
+            "Откуда брать видеоряд для сборки:",
             [
+                "🖼️ Арты с Wiki / иллюстрации проекта (art_scenes/ • 0% Content ID, Ken Burns на RTX GPU)",
                 "📂 Клипы текущего проекта (clips/)",
                 "💍 Библиотека: Властелин Колец (clips_library/lotr/)",
                 "⚡ Библиотека: Гарри Поттер (clips_library/harry_potter/)",
             ],
-            index=0,
+            index=0 if (pm.project_dir / "art_scenes").exists() and any((pm.project_dir / "art_scenes").glob("*.*")) else 1,
             horizontal=False,
             key="montage_clips_source"
         )
+        use_art_slideshow = montage_source.startswith("🖼️")
+        art_scenes_dir = pm.project_dir / "art_scenes"
+        art_scenes_dir.mkdir(parents=True, exist_ok=True)
+
         if montage_source.startswith("💍"):
             montage_clips_dir = config.BASE_DIR / "clips_library" / "lotr"
         elif montage_source.startswith("⚡"):
@@ -890,7 +981,11 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             montage_clips_dir = pm.clips_dir
 
         montage_clips_dir.mkdir(parents=True, exist_ok=True)
-        clips = sorted(montage_clips_dir.glob("*.mp4"))
+        clips = sorted(
+            [f for f in art_scenes_dir.iterdir() if f.is_file() and f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")]
+            if use_art_slideshow
+            else montage_clips_dir.glob("*.mp4")
+        )
 
         c_stat1, c_stat2 = st.columns(2)
         with c_stat1:
@@ -901,7 +996,14 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 st.warning("⚠️ Аудиодорожка пока не создана во вкладке 3.")
 
         with c_stat2:
-            st.info(f"🎞️ Доступно шотов: **{len(clips)} шт** в `{montage_clips_dir}`")
+            if use_art_slideshow:
+                st.info(f"🖼️ Доступно артов: **{len(clips)} шт** в `art_scenes/`")
+            else:
+                st.info(f"🎞️ Доступно шотов: **{len(clips)} шт** в `{montage_clips_dir}`")
+
+        slide_dur_sec = 16
+        if use_art_slideshow:
+            slide_dur_sec = st.slider("Длительность показа каждого арта (сек):", min_value=10, max_value=30, value=16, step=2, key="art_slide_dur")
 
         final_video_out = pm.project_dir / "final_sleep_lore_video.mp4"
 
@@ -925,7 +1027,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             if not final_audio.exists():
                 st.error("Создайте аудио во вкладке '3. Озвучка & Эмбиент'.")
             elif not clips:
-                st.error("Нарежьте шоты фильма во вкладке '2. Нарезка фильмов'.")
+                st.error("Добавьте арты или нарежьте шоты во вкладке 2.")
             else:
                 p_bar = st.progress(0.0)
                 stat_box = st.empty()
@@ -934,16 +1036,26 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                     p_bar.progress(pct)
                     stat_box.text(msg)
 
-                with st.spinner("Сборка длинного видеоролика с защитой от Content ID..."):
+                with st.spinner("Сборка длинного видеоролика..."):
                     try:
-                        editor.assemble_sleep_lore_timeline(
-                            clips_dir=montage_clips_dir,
-                            audio_path=final_audio,
-                            output_path=final_video_out,
-                            anti_content_id_frame=anti_cid_frame,
-                            bg_image_path=custom_bg_path,
-                            progress_callback=montage_callback
-                        )
+                        if use_art_slideshow:
+                            editor.assemble_art_slideshow_timeline(
+                                arts_dir=art_scenes_dir,
+                                audio_path=final_audio,
+                                output_path=final_video_out,
+                                slide_duration_sec=float(slide_dur_sec),
+                                bg_image_path=custom_bg_path,
+                                progress_callback=montage_callback
+                            )
+                        else:
+                            editor.assemble_sleep_lore_timeline(
+                                clips_dir=montage_clips_dir,
+                                audio_path=final_audio,
+                                output_path=final_video_out,
+                                anti_content_id_frame=anti_cid_frame,
+                                bg_image_path=custom_bg_path,
+                                progress_callback=montage_callback
+                            )
                         st.success("Финал готов!")
                         st.rerun()
                     except Exception as e:

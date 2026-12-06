@@ -382,3 +382,173 @@ class VideoEditor:
             return output_path
         finally:
             concat_file.unlink(missing_ok=True)
+
+    def assemble_art_slideshow_timeline(
+        self,
+        arts_dir: Path,
+        audio_path: Path,
+        output_path: Path,
+        slide_duration_sec: float = 16.0,
+        bg_image_path: Optional[Path] = None,
+        progress_callback: Optional[Callable[[float, str], None]] = None
+    ) -> Path:
+        """
+        Собирает 1-3 часовое видео из статичных артов/иллюстраций (0% Content ID):
+        - Каждый арт аккуратно вписывается в 1632x918 (с размытым фоном для портретов, без обрезки голов).
+        - На RTX 4060 Ti (h264_nvenc) рендерится 16-сек плавный зум (Ken Burns) поверх звёздного фона.
+        - Кэшируется в render/art_clips_<sig>/ и склеивается в финал через мгновенный Stream Copy.
+        """
+        from PIL import Image, ImageFilter
+        import hashlib
+        import random
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        art_files = sorted([
+            f for f in arts_dir.iterdir()
+            if f.is_file() and f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
+        ])
+        if not art_files:
+            raise ValueError(f"В папке {arts_dir} нет иллюстраций/артов.")
+
+        total_audio_sec = self.get_audio_duration(audio_path)
+        if total_audio_sec <= 0:
+            raise ValueError("Не удалось определить длительность аудиофайла.")
+
+        default_bg = Path("assets/sleep_lore_bg.jpg")
+        bg_file = bg_image_path if (bg_image_path and bg_image_path.exists()) else (default_bg if default_bg.exists() else None)
+
+        # Проверяем NVENC
+        use_nvenc = False
+        try:
+            chk = subprocess.run(
+                [self.ffmpeg_exe, "-y", "-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.1", "-c:v", "h264_nvenc", "-f", "null", "-"],
+                capture_output=True, timeout=5
+            )
+            use_nvenc = (chk.returncode == 0)
+        except Exception:
+            use_nvenc = False
+
+        v_codec_args = (
+            ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "22"]
+            if use_nvenc
+            else ["-c:v", "libx264", "-preset", "superfast", "-crf", "22", "-threads", "0"]
+        )
+
+        bg_sig = hashlib.md5(f"{bg_file.name if bg_file else 'nobg'}|{int(slide_duration_sec)}|art_kb_v1".encode()).hexdigest()[:10]
+        art_cache_dir = output_path.parent / "render" / f"art_clips_{bg_sig}"
+        art_cache_dir.mkdir(parents=True, exist_ok=True)
+
+        frames_count = max(48, int(round(slide_duration_sec * 24)))
+        baked_clips: List[Path] = []
+        total_a = len(art_files)
+
+        for idx, art_p in enumerate(art_files):
+            clip_out = art_cache_dir / f"{art_p.stem}.mp4"
+            if not (clip_out.exists() and clip_out.stat().st_size > 10000):
+                if progress_callback:
+                    progress_callback(
+                        0.08 + 0.72 * (idx / max(1, total_a)),
+                        f"Анимация арта {idx+1}/{total_a} ({'RTX GPU' if use_nvenc else 'CPU'}): {art_p.name}"
+                    )
+                prep_jpg = art_cache_dir / f"_prep_{art_p.stem}.jpg"
+                im = Image.open(art_p).convert("RGB")
+                tw, th = 1632, 918
+                if im.width / max(1, im.height) >= 1.35:
+                    # Горизонтальный арт — аккуратно заполняем 1632x918
+                    scale = max(tw / im.width, th / im.height)
+                    nw, nh = int(im.width * scale), int(im.height * scale)
+                    im_r = im.resize((nw, nh), Image.Resampling.LANCZOS)
+                    left = (nw - tw) // 2
+                    top = max(0, (nh - th) // 3)
+                    canvas = im_r.crop((left, top, left + tw, top + th))
+                else:
+                    # Вертикальный/квадратный портрет — размытый тёмный фон + чёткий арт по центру без обрезки
+                    scale_bg = max(tw / im.width, th / im.height)
+                    bg_r = im.resize((int(im.width * scale_bg), int(im.height * scale_bg)), Image.Resampling.LANCZOS)
+                    bl = (bg_r.width - tw) // 2
+                    bt = (bg_r.height - th) // 2
+                    canvas = bg_r.crop((bl, bt, bl + tw, bt + th)).filter(ImageFilter.GaussianBlur(28))
+                    # Чуть притемняем размытый фон
+                    canvas = Image.blend(canvas, Image.new("RGB", (tw, th), (8, 10, 16)), 0.45)
+                    scale_fg = min(tw / im.width, th / im.height)
+                    fg_r = im.resize((int(im.width * scale_fg), int(im.height * scale_fg)), Image.Resampling.LANCZOS)
+                    canvas.paste(fg_r, ((tw - fg_r.width) // 2, (th - fg_r.height) // 2))
+                canvas.save(prep_jpg, format="JPEG", quality=94)
+
+                kb_filter = (
+                    f"scale=2448:1377,zoompan=z='min(zoom+0.00022,1.08)':"
+                    f"d={frames_count}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1632x918:fps=24,"
+                    f"eq=contrast=1.04:brightness=0.02:gamma=1.06,vignette=PI/7"
+                )
+                if bg_file:
+                    fc = (
+                        f"[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080[bg];"
+                        f"[1:v]{kb_filter}[fg];"
+                        f"[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1[vout]"
+                    )
+                    bake_cmd = [
+                        self.ffmpeg_exe, "-y",
+                        "-loop", "1", "-framerate", "24", "-t", f"{slide_duration_sec:.2f}", "-i", str(bg_file),
+                        "-i", str(prep_jpg),
+                        "-filter_complex", fc,
+                        "-map", "[vout]",
+                        *v_codec_args,
+                        "-r", "24", "-video_track_timescale", "12288", "-pix_fmt", "yuv420p", "-an",
+                        str(clip_out)
+                    ]
+                else:
+                    bake_cmd = [
+                        self.ffmpeg_exe, "-y",
+                        "-i", str(prep_jpg),
+                        "-vf", f"{kb_filter},scale=1920:1080",
+                        *v_codec_args,
+                        "-r", "24", "-video_track_timescale", "12288", "-pix_fmt", "yuv420p", "-an",
+                        str(clip_out)
+                    ]
+                subprocess.run(bake_cmd, capture_output=True, errors="ignore")
+                prep_jpg.unlink(missing_ok=True)
+
+            if clip_out.exists() and clip_out.stat().st_size > 10000:
+                baked_clips.append(clip_out)
+
+        if not baked_clips:
+            raise RuntimeError("Не удалось анимировать ни одного арта для сборки.")
+
+        shuffled = list(baked_clips)
+        random.seed(42)
+        random.shuffle(shuffled)
+
+        playlist: List[Path] = []
+        cur_d = 0.0
+        i_p = 0
+        while cur_d < (total_audio_sec + slide_duration_sec):
+            playlist.append(shuffled[i_p % len(shuffled)])
+            cur_d += slide_duration_sec
+            i_p += 1
+
+        concat_file = output_path.parent / "temp_art_concat.txt"
+        with open(concat_file, "w", encoding="utf-8") as f:
+            for c_p in playlist:
+                clean_p = str(c_p.resolve()).replace("\\", "/")
+                f.write(f"file '{clean_p}'\n")
+
+        if progress_callback:
+            progress_callback(0.88, f"Мгновенная склейка {len(playlist)} живых артов (Stream Copy)...")
+
+        cmd = [
+            self.ffmpeg_exe, "-y",
+            "-f", "concat", "-safe", "0", "-i", str(concat_file),
+            "-i", str(audio_path),
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest",
+            str(output_path)
+        ]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, errors="ignore")
+            if res.returncode != 0 or not output_path.exists():
+                raise RuntimeError(f"FFmpeg ошибка склейки артов: {res.stderr[:400]}")
+            if progress_callback:
+                size_mb = output_path.stat().st_size / (1024 * 1024)
+                progress_callback(1.0, f"Готово! Видео из живых артов собрано: {size_mb:.1f} MB")
+            return output_path
+        finally:
+            concat_file.unlink(missing_ok=True)
