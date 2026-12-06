@@ -86,8 +86,11 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             if st.button("✨ Составить план глав", type="primary", use_container_width=True):
                 with st.spinner("Создание структуры великого эпоса через Gemini..."):
                     try:
+                        import importlib
+                        import modules.lore_script_generator
+                        importlib.reload(modules.lore_script_generator)
                         client = GeminiClient(model_name=model_name)
-                        lore_gen = LoreScriptGenerator(client)
+                        lore_gen = modules.lore_script_generator.LoreScriptGenerator(client)
                         outline = lore_gen.generate_outline(user_subject, num_chapters=num_chapters)
                         outline_file.write_text(json.dumps(outline, ensure_ascii=False, indent=2), encoding="utf-8")
                         saved_outline = outline
@@ -125,8 +128,11 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             with col_all_gen:
                 if st.button("⚡ Сгенерировать все главы по очереди", use_container_width=True):
                     try:
+                        import importlib
+                        import modules.lore_script_generator
+                        importlib.reload(modules.lore_script_generator)
                         client = GeminiClient(model_name=model_name)
-                        lore_gen = LoreScriptGenerator(client)
+                        lore_gen = modules.lore_script_generator.LoreScriptGenerator(client)
                         prog_bar = st.progress(0.0)
                         status_text = st.empty()
 
@@ -175,8 +181,11 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 with c_act:
                     if st.button(f"Генерировать #{ch_num}", key=f"btn_gen_ch_{ch_num}"):
                         with st.spinner(f"Пишем главу {ch_num}..."):
+                            import importlib
+                            import modules.lore_script_generator
+                            importlib.reload(modules.lore_script_generator)
                             client = GeminiClient(model_name=model_name)
-                            lore_gen = LoreScriptGenerator(client)
+                            lore_gen = modules.lore_script_generator.LoreScriptGenerator(client)
                             ch_text = lore_gen.generate_chapter_content(
                                 subject=user_subject,
                                 chapter_info=ch_info,
