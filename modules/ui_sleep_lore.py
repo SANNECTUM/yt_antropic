@@ -1008,8 +1008,27 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 st.info(f"🎞️ Доступно шотов: **{len(clips)} шт** в `{montage_clips_dir}`")
 
         slide_dur_sec = 16
+        clip_max_dur = None
         if use_art_slideshow:
             slide_dur_sec = st.slider("Длительность показа каждого арта (сек):", min_value=10, max_value=30, value=16, step=2, key="art_slide_dur")
+        else:
+            clip_len_mode = st.selectbox(
+                "✂️ Длительность каждого видеофрагмента (защита от Content ID):",
+                [
+                    "3.5 сек (Усиленная защита от Content ID — рекомендуем)",
+                    "3.0 сек (Максимальная защита от Content ID)",
+                    "4.0 сек (Баланс)",
+                    "Полная длина (~10–12 сек, уже в кэше)",
+                ],
+                index=0,
+                key="sleep_lore_clip_dur_mode"
+            )
+            if clip_len_mode.startswith("3.5"):
+                clip_max_dur = 3.5
+            elif clip_len_mode.startswith("3.0"):
+                clip_max_dur = 3.0
+            elif clip_len_mode.startswith("4.0"):
+                clip_max_dur = 4.0
 
         final_video_out = pm.project_dir / "final_sleep_lore_video.mp4"
 
@@ -1060,6 +1079,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                                 output_path=final_video_out,
                                 anti_content_id_frame=anti_cid_frame,
                                 bg_image_path=custom_bg_path,
+                                max_clip_dur=clip_max_dur,
                                 progress_callback=montage_callback
                             )
                         st.success("Финал готов!")

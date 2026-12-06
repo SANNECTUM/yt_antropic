@@ -216,6 +216,7 @@ class VideoEditor:
         output_path: Path,
         anti_content_id_frame: bool = True,
         bg_image_path: Optional[Path] = None,
+        max_clip_dur: Optional[float] = None,
         progress_callback: Optional[Callable[[float, str], None]] = None
     ) -> Path:
         """
@@ -250,11 +251,11 @@ class VideoEditor:
         random.shuffle(shuffled_pool)
 
         pool_idx = 0
+        est_clip_dur = float(max_clip_dur) if (max_clip_dur and max_clip_dur > 0) else 10.0
         while current_dur < (total_audio_sec + 30.0):
             clip = shuffled_pool[pool_idx % len(shuffled_pool)]
             playlist_clips.append(clip)
-            # Примерная длительность клипа (или точная через probe)
-            current_dur += 10.0  # в среднем 10-12 сек на клип
+            current_dur += est_clip_dur
             pool_idx += 1
 
         default_bg = Path("assets/sleep_lore_bg.jpg")
@@ -278,7 +279,8 @@ class VideoEditor:
                 use_nvenc = False
 
             bg_stat = bg_file.stat()
-            bg_sig = hashlib.md5(f"{bg_file.name}|{bg_stat.st_size}|{int(bg_stat.st_mtime)}|85_bright_v2".encode()).hexdigest()[:10]
+            dur_tag = f"d{max_clip_dur:.1f}" if (max_clip_dur and max_clip_dur > 0) else "full"
+            bg_sig = hashlib.md5(f"{bg_file.name}|{bg_stat.st_size}|{int(bg_stat.st_mtime)}|85_bright_v2|{dur_tag}".encode()).hexdigest()[:10]
             framed_dir = output_path.parent / "render" / f"framed_clips_{bg_sig}"
             framed_dir.mkdir(parents=True, exist_ok=True)
 
@@ -307,9 +309,11 @@ class VideoEditor:
                     if progress_callback:
                         progress_callback(0.10 + 0.70 * (idx / max(total_u, 1)),
                                           f"Оформление клипа {idx+1}/{total_u} ({'RTX GPU' if use_nvenc else 'CPU'}): {src_clip.name}")
+                    trim_args = ["-t", f"{max_clip_dur:.2f}"] if (max_clip_dur and max_clip_dur > 0) else []
                     bake_cmd = [
                         self.ffmpeg_exe, "-y",
                         "-loop", "1", "-framerate", "24", "-i", str(bg_file),
+                        *trim_args,
                         "-i", str(src_clip),
                         "-filter_complex", filter_complex,
                         "-map", "[vout]",
