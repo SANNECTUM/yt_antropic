@@ -577,7 +577,8 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
 
         selected_vs_voice = "narrator_calm_ru"
         vs_speed = 0.98
-        vs_steps = 24
+        vs_steps = 12
+        vs_denoise = False
         selected_xtts_voice = None
         vox_style_prompt = ""
         xtts_speed = 0.94
@@ -617,11 +618,17 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                         key="lore_vs_speed"
                     )
                     vs_steps = st.select_slider(
-                        "Качество проработки (steps):",
-                        options=[16, 24, 32],
-                        value=24,
-                        help="16 = быстрее, 24 = баланс, 32 = максимальная чистота.",
+                        "Скорость / качество (steps):",
+                        options=[12, 16, 24, 32],
+                        value=12,
+                        help="12 = Турбо (в 4.5 раза быстрее с тем же тембром), 16 = стандарт, 24/32 = медленнее.",
                         key="lore_vs_steps"
+                    )
+                    vs_denoise = st.checkbox(
+                        "Шумодав на каждый чанк",
+                        value=False,
+                        help="Отключено для скорости (эталон уже чистый).",
+                        key="lore_vs_denoise"
                     )
             else:
                 st.warning("🔴 **VoiceStudio не запущен.** Откройте приложение `VoiceStudio` из меню «Пуск», чтобы заработал локальный сервер `:3900`.")
@@ -835,6 +842,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                         language="ru",
                         speed=vs_speed,
                         num_step=vs_steps,
+                        denoise=vs_denoise,
                         resume_cache=True,
                         progress_callback=_cb
                     )

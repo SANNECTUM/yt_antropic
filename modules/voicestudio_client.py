@@ -165,7 +165,7 @@ class VoiceStudioClient:
         return []
 
     @staticmethod
-    def split_text_for_voicestudio(text: str, max_chars: int = 380) -> List[str]:
+    def split_text_for_voicestudio(text: str, max_chars: int = 850) -> List[str]:
         """Разбивает текст на фразы по границам предложений без обрыва смысла."""
         paragraphs = [p.strip() for p in re.split(r"\n+", text) if p.strip()]
         chunks: List[str] = []
@@ -212,7 +212,8 @@ class VoiceStudioClient:
         voice_id: str,
         language: str = "ru",
         speed: float = 0.96,
-        num_step: int = 24,
+        num_step: int = 12,
+        denoise: bool = False,
         model: str = "omnivoice",
         timeout: int = 180,
     ) -> None:
@@ -224,7 +225,7 @@ class VoiceStudioClient:
             "response_format": "wav",
             "speed": float(speed),
             "num_step": int(num_step),
-            "denoise": True,
+            "denoise": bool(denoise),
         }
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
@@ -256,7 +257,8 @@ class VoiceStudioClient:
         voice_sample_name: Optional[str] = None,
         language: str = "ru",
         speed: float = 0.96,
-        num_step: int = 24,
+        num_step: int = 12,
+        denoise: bool = False,
         resume_cache: bool = True,
         auto_stress: bool = True,
         progress_callback: Optional[Callable[[int, int, str], None]] = None,
@@ -278,7 +280,7 @@ class VoiceStudioClient:
             raise ValueError("Текст для озвучки пуст после очистки разметки.")
 
         voice_id = voice_sample_name or "narrator_calm_ru"
-        chunks = self.split_text_for_voicestudio(clean_text, max_chars=380)
+        chunks = self.split_text_for_voicestudio(clean_text, max_chars=850)
         if not chunks:
             raise ValueError("Не удалось разбить текст на фрагменты для VoiceStudio.")
 
@@ -293,7 +295,7 @@ class VoiceStudioClient:
 
         for idx, chunk in enumerate(chunks):
             chunk_to_speak = apply_russian_stresses(chunk) if (auto_stress and language == "ru") else chunk
-            sig = hashlib.md5(f"{voice_id}|{language}|{speed:.2f}|{num_step}|{auto_stress}|{chunk_to_speak}".encode("utf-8")).hexdigest()[:12]
+            sig = hashlib.md5(f"{voice_id}|{language}|{speed:.2f}|{num_step}|{denoise}|{auto_stress}|{chunk_to_speak}".encode("utf-8")).hexdigest()[:12]
             part_wav = parts_dir / f"part_{idx:04d}_{sig}.wav"
 
             if not (resume_cache and part_wav.exists() and part_wav.stat().st_size > 1000):
@@ -304,6 +306,7 @@ class VoiceStudioClient:
                     language=language,
                     speed=speed,
                     num_step=num_step,
+                    denoise=denoise,
                 )
 
             wav_files.append(part_wav)
