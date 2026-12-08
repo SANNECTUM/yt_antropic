@@ -560,3 +560,210 @@ class VideoEditor:
             return output_path
         finally:
             concat_file.unlink(missing_ok=True)
+
+    @staticmethod
+    def _build_shorts_overlay_png(out_png: Path, top_text: str, bottom_text: str) -> None:
+        """Создаёт прозрачный PNG-оверлей 1080x1920 с верхним крюком и нижним CTA для Shorts."""
+        from PIL import Image, ImageDraw, ImageFont
+
+        W, H = 1080, 1920
+        img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+
+        def _load_font(sz: int):
+            for fp in [
+                "C:/Windows/Fonts/arialbd.ttf",
+                "C:/Windows/Fonts/calibrib.ttf",
+                "C:/Windows/Fonts/georgiab.ttf",
+            ]:
+                if Path(fp).exists():
+                    return ImageFont.truetype(fp, sz)
+            return ImageFont.load_default()
+
+        font_top = _load_font(62)
+        font_bot = _load_font(42)
+
+        def _draw_centered(y_pos: int, text: str, font, fill):
+            if not text.strip():
+                return
+            bbox = draw.textbbox((0, 0), text, font=font)
+            tw = bbox[2] - bbox[0]
+            x_pos = max(30, (W - tw) // 2)
+            # Мягкая тёмная подложка под текст
+            draw.rounded_rectangle(
+                [x_pos - 26, y_pos - 14, x_pos + tw + 26, y_pos + (bbox[3] - bbox[1]) + 20],
+                radius=18,
+                fill=(10, 12, 20, 175),
+                outline=(225, 190, 110, 180),
+                width=2,
+            )
+            draw.text((x_pos + 3, y_pos + 3), text, font=font, fill=(0, 0, 0, 220))
+            draw.text((x_pos, y_pos), text, font=font, fill=fill)
+
+        _draw_centered(210, top_text.upper(), font_top, (255, 225, 145, 255))
+        _draw_centered(1480, bottom_text.upper(), font_bot, (245, 248, 255, 255))
+        img.save(out_png, format="PNG")
+
+    @staticmethod
+    def _build_shorts_ass(ass_path: Path, script_text: str, total_dur: float) -> None:
+        """Генерирует аккуратные пофразные .ass субтитры для Shorts 1080x1920."""
+        import re
+
+        words = [w for w in re.split(r"\s+", script_text.strip()) if w]
+        chunks = [" ".join(words[i:i + 4]) for i in range(0, len(words), 4)] or [""]
+
+        def _fmt_t(sec: float) -> str:
+            h = int(sec // 3600)
+            m = int((sec % 3600) // 60)
+            s = sec % 60
+            return f"{h}:{m:02d}:{s:05.2f}"
+
+        header = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,54,&H00F2F7FF,&H000000FF,&H0012100A,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,60,60,520,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+        lines = [header]
+        step = max(0.8, total_dur / max(1, len(chunks)))
+        for idx, ch in enumerate(chunks):
+            t0 = idx * step
+            t1 = min(total_dur, (idx + 1) * step)
+            safe_ch = ch.replace("{", "").replace("}", "")
+            lines.append(f"Dialogue: 0,{_fmt_t(t0)},{_fmt_t(t1)},Default,,0,0,0,,{safe_ch}\n")
+
+        ass_path.write_text("".join(lines), encoding="utf-8")
+
+    def assemble_sleep_shorts(
+        self,
+        clips_dir: Path,
+        audio_path: Path,
+        output_path: Path,
+        top_caption: str = "НЕ МОЖЕШЬ УСНУТЬ?",
+        bottom_cta: str = "ПОЛНАЯ ИСТОРИЯ НА КАНАЛЕ ↓",
+        script_text: str = "",
+        bg_image_path: Optional[Path] = None,
+        progress_callback: Optional[Callable[[float, str], None]] = None,
+    ) -> Path:
+        """
+        Собирает вертикальный YouTube Shorts (1080x1920, 9:16) на RTX 4060 Ti:
+        - Фон: ночной звёздный фон 1080x1920
+        - По центру: окно 1000x760 из случайных 3.5-сек сцен (с зеркалом и осветлением)
+        - Сверху/снизу: PNG-плашки с крюком и призывом + мягкие субтитры по фразам
+        """
+        import random
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        all_clips = sorted([f for f in clips_dir.glob("*.mp4") if f.is_file()])
+        if not all_clips:
+            raise ValueError(f"В папке {clips_dir} нет видеоклипов для Shorts.")
+
+        audio_dur = self.get_audio_duration(audio_path)
+        if audio_dur <= 0:
+            raise ValueError("Не удалось определить длительность аудио для Shorts.")
+
+        if progress_callback:
+            progress_callback(0.15, "Подготовка вертикальных клипов и титров...")
+
+        rng = random.SystemRandom()
+        pool = list(all_clips)
+        rng.shuffle(pool)
+
+        seg_dur = 3.5
+        needed = max(2, int(audio_dur / seg_dur) + 2)
+        chosen = [pool[i % len(pool)] for i in range(needed)]
+
+        concat_txt = output_path.parent / "_temp_shorts_concat.txt"
+        overlay_png = output_path.parent / "_temp_shorts_overlay.png"
+        ass_file = output_path.parent / "_temp_shorts_subs.ass"
+
+        # Готовим обрезанные по 3.5с временные куски или склеиваем напрямую (быстро через concat с -t на выходе)
+        with open(concat_txt, "w", encoding="utf-8") as f:
+            for c_p in chosen:
+                clean_p = str(c_p.resolve()).replace("\\", "/")
+                f.write(f"file '{clean_p}'\n")
+                f.write(f"outpoint {seg_dur:.2f}\n")
+
+        self._build_shorts_overlay_png(overlay_png, top_caption, bottom_cta)
+        has_subs = bool(script_text.strip())
+        if has_subs:
+            self._build_shorts_ass(ass_file, script_text, audio_dur)
+
+        default_bg = Path("assets/sleep_lore_bg.jpg")
+        bg_file = bg_image_path if (bg_image_path and bg_image_path.exists()) else (default_bg if default_bg.exists() else None)
+
+        use_nvenc = False
+        try:
+            chk = subprocess.run(
+                [self.ffmpeg_exe, "-y", "-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.1", "-c:v", "h264_nvenc", "-f", "null", "-"],
+                capture_output=True, timeout=5
+            )
+            use_nvenc = (chk.returncode == 0)
+        except Exception:
+            use_nvenc = False
+
+        v_enc = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "22"] if use_nvenc else ["-c:v", "libx264", "-preset", "fast", "-crf", "22"]
+
+        if progress_callback:
+            progress_callback(0.45, f"Рендер Shorts 1080×1920 ({'RTX GPU' if use_nvenc else 'CPU'})...")
+
+        ass_escaped = str(ass_file.resolve()).replace("\\", "/").replace(":", "\\:")
+        subs_part = f",ass='{ass_escaped}'" if has_subs else ""
+
+        if bg_file:
+            fc = (
+                f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=6:2[bg];"
+                f"[1:v]scale=1000:760:force_original_aspect_ratio=increase,crop=1000:760,hflip,"
+                f"eq=contrast=1.06:brightness=0.05:gamma=1.12,vignette=PI/7[fg];"
+                f"[bg][fg]overlay=(W-w)/2:(H-h)/2-90[comp];"
+                f"[2:v]scale=1080:1920[ov];"
+                f"[comp][ov]overlay=0:0{subs_part}[vout]"
+            )
+            cmd = [
+                self.ffmpeg_exe, "-y",
+                "-loop", "1", "-framerate", "24", "-i", str(bg_file),
+                "-f", "concat", "-safe", "0", "-i", str(concat_txt),
+                "-i", str(overlay_png),
+                "-i", str(audio_path),
+                "-filter_complex", fc,
+                "-map", "[vout]", "-map", "3:a:0",
+                *v_enc, "-r", "24", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "192k", "-t", f"{audio_dur:.2f}",
+                str(output_path)
+            ]
+        else:
+            fc = (
+                f"[0:v]scale=1000:760:force_original_aspect_ratio=increase,crop=1000:760,hflip,"
+                f"pad=1080:1920:(ow-iw)/2:(oh-ih)/2-90:color=#080a12[comp];"
+                f"[1:v]scale=1080:1920[ov];"
+                f"[comp][ov]overlay=0:0{subs_part}[vout]"
+            )
+            cmd = [
+                self.ffmpeg_exe, "-y",
+                "-f", "concat", "-safe", "0", "-i", str(concat_txt),
+                "-i", str(overlay_png),
+                "-i", str(audio_path),
+                "-filter_complex", fc,
+                "-map", "[vout]", "-map", "2:a:0",
+                *v_enc, "-r", "24", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "192k", "-t", f"{audio_dur:.2f}",
+                str(output_path)
+            ]
+
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, errors="ignore")
+            if res.returncode != 0 or not output_path.exists():
+                raise RuntimeError(f"Ошибка сборки Shorts FFmpeg: {res.stderr[-500:]}")
+            if progress_callback:
+                progress_callback(1.0, f"Shorts готов: {output_path.stat().st_size / (1024*1024):.1f} MB")
+            return output_path
+        finally:
+            concat_txt.unlink(missing_ok=True)
+            overlay_png.unlink(missing_ok=True)
+            ass_file.unlink(missing_ok=True)

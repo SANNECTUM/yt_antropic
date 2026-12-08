@@ -23,14 +23,15 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
     st.markdown("## 🌙 Длинные истории на ночь (Sleep Lore • 1–3 часа)")
     st.caption("Глубокий мифологический эпос (Google Gemini) • Нарезка фильмов (Scene Chopper) • Усыпляющая озвучка + Эмбиент костра • Защита от YouTube Content ID")
 
-    # Создаем 6 основных вкладок
-    tab_script, tab_chopper, tab_tts, tab_montage, tab_thumbs, tab_files = st.tabs([
+    # Создаем 7 основных вкладок
+    tab_script, tab_chopper, tab_tts, tab_montage, tab_thumbs, tab_shorts, tab_files = st.tabs([
         "📜 1. Сценарий эпоса (1–2 часа)",
         "🎬 2. Нарезка фильмов (Scene Chopper)",
         "🎙️ 3. Озвучка & Эмбиент костра",
         "🎞️ 4. Сборка видео (Анти-Content ID)",
         "🖼️ 5. Обложки (Лор для сна)",
-        "📂 6. Файлы проекта"
+        "📱 6. Shorts-тизер (9:16)",
+        "📂 7. Файлы проекта"
     ])
 
     # =========================================================================
@@ -1592,10 +1593,157 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                     )
 
     # =========================================================================
-    # ВКЛАДКА 6: ФАЙЛЫ
+    # ВКЛАДКА 6: SHORTS-ТИЗЕР ДЛЯ ПЕРЕЛИВА НА ДЛИННОЕ ВИДЕО
+    # =========================================================================
+    with tab_shorts:
+        st.subheader("📱 6. Генератор YouTube Shorts (9:16 • Завлечение на длинное видео)")
+        st.caption("Создаёт 25–35-секундный вертикальный тизер: «Не можешь уснуть? Послушай эту усыпляющую историю...» с бархатным голосом, субтитрами и призывом смотреть полное видео.")
+
+        shorts_json_path = pm.project_dir / "shorts_teaser.json"
+        if "lore_shorts_data" not in st.session_state and shorts_json_path.exists():
+            try:
+                st.session_state["lore_shorts_data"] = json.loads(shorts_json_path.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+
+        if st.button("✨ Придумать текст Shorts по сценарию проекта", type="primary", use_container_width=True, key="btn_gen_shorts_text"):
+            outline_p = pm.project_dir / "lore_outline.json"
+            ctx = outline_p.read_text(encoding="utf-8") if outline_p.exists() else pm.load_script()
+            if not ctx.strip():
+                st.warning("Сначала составьте план или напишите главы во вкладке 1.")
+            else:
+                with st.spinner("Генерация цепляющего Shorts-крюка через Gemini..."):
+                    try:
+                        import importlib
+                        import modules.lore_script_generator
+                        importlib.reload(modules.lore_script_generator)
+                        client = GeminiClient(model_name=model_name)
+                        s_data = modules.lore_script_generator.LoreScriptGenerator(client).generate_shorts_teaser(ctx)
+                        st.session_state["lore_shorts_data"] = s_data
+                        shorts_json_path.write_text(json.dumps(s_data, ensure_ascii=False, indent=2), encoding="utf-8")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Ошибка генерации Shorts: {e}")
+
+        s_saved = st.session_state.get("lore_shorts_data") or {
+            "shorts_title": "Не можешь уснуть? Послушай эту усыпляющую историю #shorts",
+            "top_caption": "НЕ МОЖЕШЬ УСНУТЬ?",
+            "bottom_cta": "ПОЛНАЯ ИСТОРИЯ НА КАНАЛЕ ↓",
+            "script_text": "Не можешь уснуть посреди ночи? Послушай эту усыпляющую историю, которая перенесёт тебя далеко от дневных тревог. Полный полуторачасовой выпуск уже ждёт тебя на канале — включай перед сном, он успокоит мысли, и ты спокойно уснёшь. Переходи по ссылке прямо здесь."
+        }
+
+        sh_title = st.text_input("📌 Название для публикации Shorts:", value=s_saved.get("shorts_title", ""), key="sh_title_inp")
+        c_sh1, c_sh2 = st.columns(2)
+        with c_sh1:
+            sh_top = st.text_input("Верхняя плашка (крюк):", value=s_saved.get("top_caption", "НЕ МОЖЕШЬ УСНУТЬ?"), key="sh_top_inp")
+        with c_sh2:
+            sh_bot = st.text_input("Нижняя плашка (призыв):", value=s_saved.get("bottom_cta", "ПОЛНАЯ ИСТОРИЯ НА КАНАЛЕ ↓"), key="sh_bot_inp")
+
+        sh_text = st.text_area("🎙️ Текст диктора для Shorts (60–85 слов):", value=s_saved.get("script_text", ""), height=130, key="sh_text_inp")
+
+        c_sh_opt1, c_sh_opt2 = st.columns(2)
+        with c_sh_opt1:
+            sh_clips_src = st.selectbox(
+                "Откуда брать видеошоты для Shorts:",
+                [
+                    "📂 Клипы текущего проекта (clips/)",
+                    "💍 Библиотека: Властелин Колец (clips_library/lotr/)",
+                    "⚡ Библиотека: Гарри Поттер (clips_library/harry_potter/)",
+                    "🌌 Библиотека: Звёздные Войны (clips_library/star_wars/)",
+                ],
+                key="sh_clips_src_sel"
+            )
+        with c_sh_opt2:
+            sh_use_ambient = st.checkbox("🔥 Добавить тихий эмбиент костра (10%)", value=True, key="sh_amb_chk")
+
+        if sh_clips_src.startswith("💍"):
+            sh_clips_dir = config.BASE_DIR / "clips_library" / "lotr"
+        elif sh_clips_src.startswith("⚡"):
+            sh_clips_dir = config.BASE_DIR / "clips_library" / "harry_potter"
+        elif sh_clips_src.startswith("🌌"):
+            sh_clips_dir = config.BASE_DIR / "clips_library" / "star_wars"
+        else:
+            sh_clips_dir = pm.clips_dir
+
+        sh_out_mp4 = pm.project_dir / "sleep_lore_shorts.mp4"
+
+        if st.button("🚀 Озвучить и собрать Shorts (1080×1920)", type="primary", use_container_width=True, key="btn_build_shorts"):
+            if not sh_text.strip():
+                st.error("Введите текст для Shorts.")
+            elif not sh_clips_dir.exists() or not any(sh_clips_dir.glob("*.mp4")):
+                st.error(f"В папке {sh_clips_dir} нет видеоклипов.")
+            else:
+                sh_prog = st.progress(0.0)
+                sh_stat = st.empty()
+                try:
+                    import importlib
+                    import modules.voicestudio_client
+                    import modules.video_editor
+                    importlib.reload(modules.voicestudio_client)
+                    importlib.reload(modules.video_editor)
+
+                    sh_voice_wav = pm.audio_dir / "shorts_voice.wav"
+                    sh_master_mp3 = pm.audio_dir / "shorts_master.mp3"
+                    sh_voice_wav.parent.mkdir(parents=True, exist_ok=True)
+
+                    vs_c = modules.voicestudio_client.VoiceStudioClient()
+                    sh_stat.text("Озвучка Shorts голосом...")
+                    sh_prog.progress(0.15)
+                    if vs_c.is_running():
+                        vs_voices = vs_c.list_available_voices()
+                        v_id = "narrator_whisper_baritone"
+                        for v_it in vs_voices:
+                            if "whisper" in v_it["name"].lower():
+                                v_id = v_it["id"]
+                                break
+                        vs_c.synthesize_to_file(sh_text, sh_voice_wav, voice_sample_name=v_id, language="ru", speed=0.98, num_step=12, denoise=False, resume_cache=False)
+                    else:
+                        TTSSynthesizer(voice="ru-RU-DmitryNeural", rate="-5%").synthesize_to_file(sh_text, sh_voice_wav)
+
+                    final_sh_audio = sh_voice_wav
+                    if sh_use_ambient:
+                        sh_stat.text("Наложение уютного эмбиента костра...")
+                        sh_prog.progress(0.35)
+                        mix = AmbientMixer()
+                        amb_list = mix.list_ambients()
+                        amb_p = Path(amb_list[0]["path"]) if amb_list and amb_list[0].get("path") else None
+                        if amb_p and amb_p.exists():
+                            mix.mix_voice_and_ambient(sh_voice_wav, amb_p, sh_master_mp3, ambient_volume=0.10, voice_volume=1.0)
+                            final_sh_audio = sh_master_mp3
+
+                    ed = modules.video_editor.VideoEditor()
+                    ed.assemble_sleep_shorts(
+                        clips_dir=sh_clips_dir,
+                        audio_path=final_sh_audio,
+                        output_path=sh_out_mp4,
+                        top_caption=sh_top,
+                        bottom_cta=sh_bot,
+                        script_text=sh_text,
+                        progress_callback=lambda p, m: (sh_prog.progress(0.4 + 0.6 * p), sh_stat.text(m))
+                    )
+                    shorts_json_path.write_text(json.dumps({
+                        "shorts_title": sh_title,
+                        "top_caption": sh_top,
+                        "bottom_cta": sh_bot,
+                        "script_text": sh_text,
+                    }, ensure_ascii=False, indent=2), encoding="utf-8")
+                    st.success("Shorts успешно собран!")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Ошибка сборки Shorts: {e}")
+
+        if sh_out_mp4.exists():
+            st.divider()
+            st.markdown(f"### 🎉 Готовый Shorts ({sh_out_mp4.stat().st_size / (1024*1024):.1f} MB):")
+            st.video(str(sh_out_mp4))
+            with open(sh_out_mp4, "rb") as f:
+                st.download_button("⬇️ Скачать Shorts (.mp4)", data=f.read(), file_name=f"{pm.project_dir.name}_shorts.mp4", mime="video/mp4", key="dl_sleep_shorts")
+
+    # =========================================================================
+    # ВКЛАДКА 7: ФАЙЛЫ
     # =========================================================================
     with tab_files:
-        st.subheader("📂 6. Файлы и библиотека проекта")
+        st.subheader("📂 7. Файлы и библиотека проекта")
         all_p_files = list(pm.project_dir.rglob("*"))
         table_data = []
         for f in all_p_files:
