@@ -281,8 +281,10 @@ class VideoEditor:
                 use_nvenc = False
 
             bg_stat = bg_file.stat()
+            is_video_bg = bg_file.suffix.lower() in (".mp4", ".webm", ".mov")
             dur_tag = f"d{max_clip_dur:.1f}" if (max_clip_dur and max_clip_dur > 0) else "full"
-            bg_sig = hashlib.md5(f"{bg_file.name}|{bg_stat.st_size}|{int(bg_stat.st_mtime)}|85_bright_v2|{dur_tag}".encode()).hexdigest()[:10]
+            frame_tag = "bfme2_v1" if is_video_bg else "85_bright_v2"
+            bg_sig = hashlib.md5(f"{bg_file.name}|{bg_stat.st_size}|{int(bg_stat.st_mtime)}|{frame_tag}|{dur_tag}".encode()).hexdigest()[:10]
             framed_dir = output_path.parent / "render" / f"framed_clips_{bg_sig}"
             framed_dir.mkdir(parents=True, exist_ok=True)
 
@@ -291,13 +293,15 @@ class VideoEditor:
                 if use_nvenc
                 else ["-c:v", "libx264", "-preset", "superfast", "-crf", "23", "-threads", "0"]
             )
+            fg_w, fg_h = (1680, 640) if is_video_bg else (1632, 918)
+            ov_xy = "122:218" if is_video_bg else "(W-w)/2:(H-h)/2"
             filter_complex = (
-                "[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080[bg];"
-                "[1:v]scale=1632:918:force_original_aspect_ratio=increase,crop=1632:918,"
-                "crop=iw*0.92:ih*0.92,scale=1632:918,hflip,"
-                "eq=contrast=1.06:brightness=0.06:saturation=0.92:gamma=1.15,"
-                "vignette=PI/7[fg];"
-                "[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1[vout]"
+                f"[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1[bg];"
+                f"[1:v]scale={fg_w}:{fg_h}:force_original_aspect_ratio=increase,crop={fg_w}:{fg_h},"
+                f"crop=iw*0.92:ih*0.92,scale={fg_w}:{fg_h},setsar=1,hflip,"
+                f"eq=contrast=1.06:brightness=0.06:saturation=0.92:gamma=1.15,"
+                f"vignette=PI/7[fg];"
+                f"[bg][fg]overlay={ov_xy}:shortest=1[vout]"
             )
 
             # Определяем уникальные клипы, реально попавшие в плейлист
@@ -312,9 +316,14 @@ class VideoEditor:
                         progress_callback(0.10 + 0.70 * (idx / max(total_u, 1)),
                                           f"Оформление клипа {idx+1}/{total_u} ({'RTX GPU' if use_nvenc else 'CPU'}): {src_clip.name}")
                     trim_args = ["-t", f"{max_clip_dur:.2f}"] if (max_clip_dur and max_clip_dur > 0) else []
+                    bg_in_args = (
+                        ["-stream_loop", "-1", "-i", str(bg_file)]
+                        if is_video_bg
+                        else ["-loop", "1", "-framerate", "24", "-i", str(bg_file)]
+                    )
                     bake_cmd = [
                         self.ffmpeg_exe, "-y",
-                        "-loop", "1", "-framerate", "24", "-i", str(bg_file),
+                        *bg_in_args,
                         *trim_args,
                         "-i", str(src_clip),
                         "-filter_complex", filter_complex,
@@ -440,7 +449,12 @@ class VideoEditor:
             else ["-c:v", "libx264", "-preset", "superfast", "-crf", "22", "-threads", "0"]
         )
 
-        bg_sig = hashlib.md5(f"{bg_file.name if bg_file else 'nobg'}|{int(slide_duration_sec)}|art_kb_v1".encode()).hexdigest()[:10]
+        is_video_bg = bool(bg_file and bg_file.suffix.lower() in (".mp4", ".webm", ".mov"))
+        tw, th = (1680, 640) if is_video_bg else (1632, 918)
+        ov_xy = "122:218" if is_video_bg else "(W-w)/2:(H-h)/2"
+        bg_sig = hashlib.md5(
+            f"{bg_file.name if bg_file else 'nobg'}|{int(slide_duration_sec)}|{'bfme2' if is_video_bg else 'art_kb_v1'}".encode()
+        ).hexdigest()[:10]
         art_cache_dir = output_path.parent / "render" / f"art_clips_{bg_sig}"
         art_cache_dir.mkdir(parents=True, exist_ok=True)
 
@@ -458,7 +472,6 @@ class VideoEditor:
                     )
                 prep_jpg = art_cache_dir / f"_prep_{art_p.stem}.jpg"
                 im = Image.open(art_p).convert("RGB")
-                tw, th = 1632, 918
                 if im.width / max(1, im.height) >= 1.35:
                     # Горизонтальный арт — аккуратно заполняем 1632x918
                     scale = max(tw / im.width, th / im.height)
@@ -482,19 +495,24 @@ class VideoEditor:
                 canvas.save(prep_jpg, format="JPEG", quality=94)
 
                 kb_filter = (
-                    f"scale=2448:1377,zoompan=z='min(zoom+0.00022,1.08)':"
-                    f"d={frames_count}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1632x918:fps=24,"
-                    f"eq=contrast=1.04:brightness=0.02:gamma=1.06,vignette=PI/7"
+                    f"scale={int(tw * 1.5)}:{int(th * 1.5)},zoompan=z='min(zoom+0.00022,1.08)':"
+                    f"d={frames_count}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={tw}x{th}:fps=24,"
+                    f"setsar=1,eq=contrast=1.04:brightness=0.02:gamma=1.06,vignette=PI/7"
                 )
                 if bg_file:
                     fc = (
-                        f"[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080[bg];"
+                        f"[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1[bg];"
                         f"[1:v]{kb_filter}[fg];"
-                        f"[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1[vout]"
+                        f"[bg][fg]overlay={ov_xy}:shortest=1[vout]"
+                    )
+                    bg_in_args = (
+                        ["-stream_loop", "-1", "-t", f"{slide_duration_sec:.2f}", "-i", str(bg_file)]
+                        if is_video_bg
+                        else ["-loop", "1", "-framerate", "24", "-t", f"{slide_duration_sec:.2f}", "-i", str(bg_file)]
                     )
                     bake_cmd = [
                         self.ffmpeg_exe, "-y",
-                        "-loop", "1", "-framerate", "24", "-t", f"{slide_duration_sec:.2f}", "-i", str(bg_file),
+                        *bg_in_args,
                         "-i", str(prep_jpg),
                         "-filter_complex", fc,
                         "-map", "[vout]",

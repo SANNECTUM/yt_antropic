@@ -227,7 +227,6 @@ def create_thumbnail_style_2_collage(
     final_output.save(output_image_path, "JPEG", quality=95)
     return output_image_path
 
-
 def create_thumbnail_style_3(
     face_img_path: str,
     item_left_path: str,
@@ -350,4 +349,269 @@ def create_thumbnail_style_3(
     final_output = comp.convert("RGB")
     os.makedirs(os.path.dirname(os.path.abspath(output_image_path)), exist_ok=True)
     final_output.save(output_image_path, "JPEG", quality=95)
+    return output_image_path
+
+
+def _fit_cover_crop(img: Image.Image, target_w: int, target_h: int, focus_y: float = 0.22) -> Image.Image:
+    """Масштабирует и кадрирует изображение под заданный размер, сохраняя верхнюю часть (лица/головы)."""
+    img = img.convert("RGB")
+    ratio = target_w / target_h
+    im_ratio = img.width / img.height
+    if im_ratio > ratio:
+        new_w = int(img.height * ratio)
+        off = (img.width - new_w) // 2
+        img = img.crop((off, 0, off + new_w, img.height))
+    else:
+        new_h = int(img.width / ratio)
+        off = int((img.height - new_h) * focus_y)
+        off = max(0, min(off, img.height - new_h))
+        img = img.crop((0, off, img.width, off + new_h))
+    return img.resize((target_w, target_h), Image.Resampling.LANCZOS)
+
+
+def _load_best_font(candidates, size: int) -> ImageFont.FreeTypeFont:
+    for path in candidates:
+        if os.path.exists(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                continue
+    return ImageFont.load_default()
+
+
+def create_sleep_lore_thumb_1_dual(
+    left_img_path: str,
+    right_img_path: str,
+    output_image_path: str,
+    top_word: str = "ЛОР",
+    mid_word: str = "для",
+    bot_word: str = "СНА",
+    target_size=(1280, 720),
+) -> str:
+    """
+    Стиль «Лор для сна #1»: 2 крупных портрета слева и справа + тёмная дымка по центру
+    + золотой антиквенный заголовок 'ЛОР / для / СНА'.
+    """
+    w, h = target_size
+    half_w = w // 2
+
+    left = _fit_cover_crop(Image.open(left_img_path), half_w + 60, h, focus_y=0.18)
+    right = _fit_cover_crop(Image.open(right_img_path), half_w + 60, h, focus_y=0.18)
+
+    left = ImageEnhance.Contrast(left).enhance(1.15)
+    right = ImageEnhance.Contrast(right).enhance(1.15)
+
+    canvas = Image.new("RGBA", (w, h), (8, 8, 10, 255))
+    canvas.paste(left.crop((0, 0, half_w, h)), (0, 0))
+    canvas.paste(right.crop((60, 0, half_w + 60, h)), (half_w, 0))
+
+    # Плавная тёмная дымка по центру (чтобы 2 кадра слились и текст читался идеально)
+    xs = np.linspace(-1.0, 1.0, w, dtype=np.float32)
+    center_dark = np.exp(-((xs / 0.24) ** 2)) * 245.0
+    # Небольшое затемнение по краям (виньетка)
+    edge_dark = (np.abs(xs) ** 3.2) * 110.0
+    alpha_row = np.clip(center_dark + edge_dark, 0, 248).astype(np.uint8)
+    alpha_2d = np.tile(alpha_row, (h, 1))
+
+    shadow_overlay = Image.new("RGBA", (w, h), (10, 9, 8, 255))
+    shadow_overlay.putalpha(Image.fromarray(alpha_2d))
+    comp = Image.alpha_composite(canvas, shadow_overlay)
+
+    # Лёгкие тёплые искры у центра
+    rng = np.random.default_rng(42)
+    sparks = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sparks)
+    for _ in range(38):
+        sx = int(w * 0.5 + rng.normal(0, w * 0.14))
+        sy = int(rng.uniform(h * 0.15, h * 0.92))
+        sr = int(rng.integers(1, 4))
+        sa = int(rng.integers(70, 190))
+        sd.ellipse([sx - sr, sy - sr, sx + sr, sy + sr], fill=(255, 175, 65, sa))
+    sparks = sparks.filter(ImageFilter.GaussianBlur(radius=1.2))
+    comp = Image.alpha_composite(comp, sparks)
+
+    # Типографика в стиле фэнтези-антиквы (Palatino / Georgia)
+    serif_fonts = [
+        "C:/Windows/Fonts/palab.ttf",
+        "C:/Windows/Fonts/georgiab.ttf",
+        "C:/Windows/Fonts/cambriab.ttf",
+        "C:/Windows/Fonts/timesbd.ttf",
+    ]
+    f_top = _load_best_font(serif_fonts, 96)
+    f_mid = _load_best_font(serif_fonts, 52)
+    f_bot = _load_best_font(serif_fonts, 108)
+
+    lines = [
+        (top_word.strip(), f_top, (245, 196, 81, 255)),
+        (mid_word.strip(), f_mid, (242, 234, 218, 255)),
+        (bot_word.strip(), f_bot, (248, 224, 158, 255)),
+    ]
+    lines = [ln for ln in lines if ln[0]]
+
+    if lines:
+        tmp_draw = ImageDraw.Draw(comp)
+        heights = []
+        widths = []
+        for txt, fnt, _ in lines:
+            bb = tmp_draw.textbbox((0, 0), txt, font=fnt)
+            widths.append(bb[2] - bb[0])
+            heights.append(bb[3] - bb[1])
+
+        gap = 18
+        total_h = sum(heights) + gap * (len(lines) - 1)
+        cur_y = (h - total_h) // 2 - 10
+
+        txt_shadow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        sdraw = ImageDraw.Draw(txt_shadow)
+        y_tmp = cur_y
+        for (txt, fnt, _), tw, th in zip(lines, widths, heights):
+            tx = (w - tw) // 2
+            sdraw.text((tx + 3, y_tmp + 5), txt, font=fnt, fill=(0, 0, 0, 235), stroke_width=4, stroke_fill=(0, 0, 0, 235))
+            y_tmp += th + gap
+        txt_shadow = txt_shadow.filter(ImageFilter.GaussianBlur(radius=6))
+        comp = Image.alpha_composite(comp, txt_shadow)
+
+        draw = ImageDraw.Draw(comp)
+        y_tmp = cur_y
+        for (txt, fnt, col), tw, th in zip(lines, widths, heights):
+            tx = (w - tw) // 2
+            draw.text((tx, y_tmp), txt, font=fnt, fill=col, stroke_width=2, stroke_fill=(20, 14, 6, 220))
+            y_tmp += th + gap
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_image_path)), exist_ok=True)
+    comp.convert("RGB").save(output_image_path, "JPEG", quality=95)
+    return output_image_path
+
+
+def create_sleep_lore_thumb_2_quad(
+    image_paths: list,
+    output_image_path: str,
+    line1_text: str = "ПОЛНАЯ ИСТОРИЯ",
+    line2_text: str = "СИЛЬМАРИЛЛИОНА",
+    target_size=(1280, 720),
+) -> str:
+    """
+    Стиль «Лор для сна #2»: 4 вертикальных портрета с рваными белыми разделителями
+    + тёмный нижний градиент + белый/красный крупный заголовок.
+    """
+    w, h = target_size
+    paths = list(image_paths)
+    while len(paths) < 4:
+        paths.append(paths[-1])
+    paths = paths[:4]
+
+    col_w = w // 4
+    canvas = Image.new("RGBA", (w, h), (10, 10, 12, 255))
+    for i, p in enumerate(paths):
+        panel = _fit_cover_crop(Image.open(p), col_w, h, focus_y=0.20)
+        panel = ImageEnhance.Contrast(panel).enhance(1.16)
+        canvas.paste(panel.convert("RGBA"), (i * col_w, 0))
+
+    # Рваные вертикальные разделители (3 шва)
+    rng = np.random.default_rng(101)
+    draw = ImageDraw.Draw(canvas)
+    for seam_idx in range(1, 4):
+        cx = seam_idx * col_w
+        pts = []
+        for y in range(0, h + 16, 14):
+            pts.append((cx + int(rng.integers(-5, 6)), y))
+        for k in range(len(pts) - 1):
+            draw.line([pts[k], pts[k + 1]], fill=(242, 240, 236, 235), width=6)
+
+    # Градиент снизу для читаемости текста
+    grad = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    gdraw = ImageDraw.Draw(grad)
+    start_y = int(h * 0.48)
+    for y in range(start_y, h):
+        p = (y - start_y) / (h - start_y)
+        a = int(240 * (p ** 1.25))
+        gdraw.line([(0, y), (w, y)], fill=(6, 6, 8, a))
+    comp = Image.alpha_composite(canvas, grad)
+
+    bold_fonts = ["C:/Windows/Fonts/ariblk.ttf", "C:/Windows/Fonts/impact.ttf", "C:/Windows/Fonts/arialbd.ttf"]
+    f1 = _load_best_font(bold_fonts, 52)
+    f2 = _load_best_font(bold_fonts, 86)
+
+    d = ImageDraw.Draw(comp)
+    l1 = line1_text.strip().upper()
+    l2 = line2_text.strip().upper()
+
+    # Подгоняем размер 2-й строки, чтобы точно поместилась по ширине
+    sz2 = 86
+    while sz2 > 42:
+        f2 = _load_best_font(bold_fonts, sz2)
+        bb2 = d.textbbox((0, 0), l2, font=f2)
+        if (bb2[2] - bb2[0]) <= w - 70:
+            break
+        sz2 -= 4
+
+    bb1 = d.textbbox((0, 0), l1, font=f1)
+    bb2 = d.textbbox((0, 0), l2, font=f2)
+    w1, h1 = bb1[2] - bb1[0], bb1[3] - bb1[1]
+    w2, h2 = bb2[2] - bb2[0], bb2[3] - bb2[1]
+
+    y2 = h - h2 - 34
+    y1 = y2 - h1 - 14
+
+    if l1:
+        d.text(((w - w1) // 2, y1), l1, font=f1, fill=(255, 255, 255, 255), stroke_width=5, stroke_fill=(0, 0, 0, 245))
+    if l2:
+        d.text(((w - w2) // 2, y2), l2, font=f2, fill=(235, 24, 24, 255), stroke_width=6, stroke_fill=(0, 0, 0, 250))
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_image_path)), exist_ok=True)
+    comp.convert("RGB").save(output_image_path, "JPEG", quality=95)
+    return output_image_path
+
+
+def create_sleep_lore_thumb_3_hero(
+    input_image_path: str,
+    output_image_path: str,
+    top_text: str = "2 ЧАСА",
+    text_color=(232, 22, 22),
+    target_size=(1280, 720),
+) -> str:
+    """
+    Стиль «Лор для сна #3»: Один атмосферный кадр на весь экран + огромный красный заголовок сверху ('2 ЧАСА' / '100 ФАКТОВ').
+    """
+    w, h = target_size
+    bg = _fit_cover_crop(Image.open(input_image_path), w, h, focus_y=0.30)
+    bg = ImageEnhance.Contrast(bg).enhance(1.18).convert("RGBA")
+
+    # Мягкое затемнение сверху под текст
+    grad = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    gdraw = ImageDraw.Draw(grad)
+    end_y = int(h * 0.42)
+    for y in range(0, end_y):
+        p = 1.0 - (y / end_y)
+        a = int(195 * (p ** 1.3))
+        gdraw.line([(0, y), (w, y)], fill=(4, 6, 12, a))
+    comp = Image.alpha_composite(bg, grad)
+
+    bold_fonts = ["C:/Windows/Fonts/ariblk.ttf", "C:/Windows/Fonts/impact.ttf", "C:/Windows/Fonts/arialbd.ttf"]
+    txt = top_text.strip().upper()
+    d = ImageDraw.Draw(comp)
+    sz = 148
+    while sz > 56:
+        fnt = _load_best_font(bold_fonts, sz)
+        bb = d.textbbox((0, 0), txt, font=fnt)
+        if (bb[2] - bb[0]) <= w - 90:
+            break
+        sz -= 6
+
+    bb = d.textbbox((0, 0), txt, font=fnt)
+    tw = bb[2] - bb[0]
+    tx = (w - tw) // 2
+    ty = 26
+
+    shadow_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadow_layer)
+    sd.text((tx, ty + 6), txt, font=fnt, fill=(0, 0, 0, 235), stroke_width=8, stroke_fill=(0, 0, 0, 235))
+    shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=8))
+    comp = Image.alpha_composite(comp, shadow_layer)
+
+    d = ImageDraw.Draw(comp)
+    d.text((tx, ty), txt, font=fnt, fill=(*text_color, 255), stroke_width=4, stroke_fill=(15, 0, 0, 230))
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_image_path)), exist_ok=True)
+    comp.convert("RGB").save(output_image_path, "JPEG", quality=95)
     return output_image_path

@@ -212,7 +212,7 @@ class VoiceStudioClient:
         voice_id: str,
         language: str = "ru",
         speed: float = 0.96,
-        num_step: int = 12,
+        num_step: int = 16,
         denoise: bool = False,
         model: str = "omnivoice",
         timeout: int = 180,
@@ -257,7 +257,7 @@ class VoiceStudioClient:
         voice_sample_name: Optional[str] = None,
         language: str = "ru",
         speed: float = 0.96,
-        num_step: int = 12,
+        num_step: int = 16,
         denoise: bool = False,
         resume_cache: bool = True,
         auto_stress: bool = True,
@@ -280,7 +280,7 @@ class VoiceStudioClient:
             raise ValueError("Текст для озвучки пуст после очистки разметки.")
 
         voice_id = voice_sample_name or "narrator_calm_ru"
-        chunks = self.split_text_for_voicestudio(clean_text, max_chars=850)
+        chunks = self.split_text_for_voicestudio(clean_text, max_chars=550)
         if not chunks:
             raise ValueError("Не удалось разбить текст на фрагменты для VoiceStudio.")
 

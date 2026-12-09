@@ -14,6 +14,8 @@ edge-tts>=7.3.1
 imageio-ffmpeg>=0.5.0
 pillow>=10.0.0
 numpy>=1.24.0
+scenedetect>=0.7.0
+opencv-python>=4.8.0
 
 # Web Scraping & Networking (for image search and downloads)
 curl-cffi>=0.7.0

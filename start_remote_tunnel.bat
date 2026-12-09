@@ -8,17 +8,17 @@ echo.
 
 where cloudflared >nul 2>nul
 if %errorlevel% equ 0 (
-    cloudflared tunnel --url http://localhost:8501
+    cloudflared tunnel --protocol http2 --url http://localhost:8501
     goto :end
 )
 
 if exist "C:\Program Files (x86)\cloudflared\cloudflared.exe" (
-    "C:\Program Files (x86)\cloudflared\cloudflared.exe" tunnel --url http://localhost:8501
+    "C:\Program Files (x86)\cloudflared\cloudflared.exe" tunnel --protocol http2 --url http://localhost:8501
     goto :end
 )
 
 if exist "C:\Program Files\cloudflared\cloudflared.exe" (
-    "C:\Program Files\cloudflared\cloudflared.exe" tunnel --url http://localhost:8501
+    "C:\Program Files\cloudflared\cloudflared.exe" tunnel --protocol http2 --url http://localhost:8501
     goto :end
 )
 

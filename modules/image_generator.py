@@ -316,3 +316,95 @@ class ImageGenerator:
         # Уровень 3: Гарантированный кинематографичный слайд
         print(f"[ImageGen] ℹ️ Создаём кинематографичный слайд для '{title or prompt[:40]}'")
         return self.generate_cinematic_card(output_path, title=title or prompt[:60], width=width, height=height)
+
+    def generate_hero_portrait(self, prompt: str, output_path: Path, size: int = 768) -> tuple[Path, str]:
+        """
+        Генерирует портрет главного героя исключительно для обложки:
+        1. Локальный Fooocus (127.0.0.1:7865) или SD WebUI (127.0.0.1:7860)
+        2. Hugging Face Inference API (FLUX.1-schnell, если задан HF_TOKEN в .env)
+        3. Gemini Image API (если на ключе открыта квота для image-моделей)
+        Возвращает (output_path, имя_источника) или выбрасывает RuntimeError с понятной причиной.
+        """
+        import os
+        import base64
+        import requests
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        en_prompt = self._translate_to_english(prompt) if re.search(r"[\u0400-\u04FF]", prompt) else prompt
+        errors = []
+
+        # 1. Локальный AUTOMATIC1111 SD WebUI
+        try:
+            res = requests.post(
+                "http://127.0.0.1:7860/sdapi/v1/txt2img",
+                json={
+                    "prompt": en_prompt,
+                    "negative_prompt": "text, watermark, logo, signature, blurry, deformed, bad anatomy, extra limbs",
+                    "steps": 24,
+                    "cfg_scale": 7.0,
+                    "width": size,
+                    "height": size,
+                    "restore_faces": True,
+                },
+                timeout=90,
+            )
+            if res.status_code == 200 and res.json().get("images"):
+                output_path.write_bytes(base64.b64decode(res.json()["images"][0]))
+                return output_path, "SD WebUI (локально)"
+        except Exception:
+            pass
+
+        # 2. Локальный Fooocus
+        try:
+            from modules.fooocus_client import FooocusClient
+            fc = FooocusClient()
+            if fc.is_running():
+                res_p = fc.generate_image(en_prompt, output_path, aspect_ratio="1:1")
+                if res_p and Path(res_p).exists():
+                    return Path(res_p), "Fooocus (локально)"
+        except Exception as e:
+            errors.append(f"Fooocus: {e}")
+
+        # 3. Hugging Face Inference API (бесплатный токен HF_TOKEN в .env)
+        hf_token = os.getenv("HF_TOKEN", "").strip()
+        if hf_token:
+            try:
+                hf_res = requests.post(
+                    "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
+                    headers={"Authorization": f"Bearer {hf_token}"},
+                    json={"inputs": en_prompt},
+                    timeout=60,
+                )
+                if hf_res.status_code == 200 and len(hf_res.content) > 10000:
+                    output_path.write_bytes(hf_res.content)
+                    return output_path, "Hugging Face FLUX.1-schnell"
+                errors.append(f"HF: HTTP {hf_res.status_code} {hf_res.text[:120]}")
+            except Exception as e:
+                errors.append(f"HF: {e}")
+
+        # 4. Gemini Image API (работает при наличии платной/ненулевой квоты)
+        try:
+            from modules.llm_client import GeminiClient
+            from google.genai import types as g_types
+            gc = GeminiClient()
+            for img_model in ["gemini-2.5-flash-image", "gemini-3.1-flash-image"]:
+                try:
+                    resp = gc.client.models.generate_content(
+                        model=img_model,
+                        contents=en_prompt,
+                        config=g_types.GenerateContentConfig(response_modalities=["IMAGE"]),
+                    )
+                    for part in resp.candidates[0].content.parts:
+                        if getattr(part, "inline_data", None) and part.inline_data.data:
+                            output_path.write_bytes(part.inline_data.data)
+                            return output_path, f"Gemini ({img_model})"
+                except Exception as ge:
+                    errors.append(f"{img_model}: {str(ge)[:140]}")
+        except Exception as e:
+            errors.append(f"Gemini: {e}")
+
+        raise RuntimeError(
+            "Не удалось сгенерировать портрет: на текущем бесплатном ключе Gemini квота на генерацию картинок равна 0, "
+            "а локальные Fooocus/SD WebUI не запущены. Добавьте бесплатный HF_TOKEN в .env (Hugging Face) "
+            "или запустите Fooocus на RTX 4060 Ti.\nДетали: " + " | ".join(errors[:3])
+        )

@@ -154,3 +154,26 @@ class ProjectManager:
             except Exception:
                 return {}
         return {}
+
+    def get_project_type(self) -> str:
+        """Возвращает тип проекта: 'psychology_crime' или 'sleep_lore'."""
+        meta = self.load_meta()
+        return meta.get("project_type", "psychology_crime")
+
+    def set_project_type(self, p_type: str) -> None:
+        """Сохраняет тип проекта: 'psychology_crime' или 'sleep_lore'."""
+        self.save_meta({"project_type": p_type})
+
+    @property
+    def clips_dir(self) -> Path:
+        """Папка для нарезанных видеоклипов (для проектов Sleep Lore)."""
+        d = self.project_dir / "clips"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    @property
+    def chapters_dir(self) -> Path:
+        """Папка для глав длинных сценариев (для проектов Sleep Lore)."""
+        d = self.project_dir / "chapters"
+        d.mkdir(parents=True, exist_ok=True)
+        return d

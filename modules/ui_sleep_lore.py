@@ -620,15 +620,15 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                     )
                     vs_steps = st.select_slider(
                         "Скорость / качество (steps):",
-                        options=[12, 16, 24, 32],
-                        value=12,
-                        help="12 = Турбо (в 4.5 раза быстрее с тем же тембром), 16 = стандарт, 24/32 = медленнее.",
+                        options=[12, 16, 20, 24, 32],
+                        value=20,
+                        help="20–24 = максимальное сходство с эталоном (без эффекта «бочки»), 16 = быстрее.",
                         key="lore_vs_steps"
                     )
                     vs_denoise = st.checkbox(
                         "Шумодав на каждый чанк",
                         value=False,
-                        help="Отключено для скорости (эталон уже чистый).",
+                        help="Отключено, чтобы сохранялся естественный тёплый фон исходного голоса.",
                         key="lore_vs_denoise"
                     )
             else:
@@ -944,65 +944,8 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         if not narration_file.exists() and (pm.audio_dir / "sleep_lore_narration_full.mp3").exists():
             narration_file = pm.audio_dir / "sleep_lore_narration_full.mp3"
         if narration_file.exists():
-            st.markdown(f"**🎧 Чистая дикторская речь:** `{narration_file.name}`")
+            st.markdown(f"**🎧 Готовая озвучка (можно сразу переходить во вкладку «4. Монтаж»):** `{narration_file.name}`")
             st.audio(str(narration_file))
-
-        # Сведение с эмбиентом
-        st.divider()
-        st.markdown("### 🔥 Часть 2: Саундскейп — Сведение с фоновым звуком костра / дождя")
-        st.caption("Фоновый звук плавно зацикливается под диктором и делает ролик идеальным для засыпания.")
-
-        mixer = AmbientMixer()
-        ambients = mixer.list_available_ambients()
-
-        c_amb1, c_amb2 = st.columns([2, 1])
-        with c_amb1:
-            amb_names = [a["name"] for a in ambients]
-            sel_amb_idx = st.selectbox(
-                "Фоновая звуковая подложка:",
-                range(len(ambients)),
-                format_func=lambda i: amb_names[i],
-                key="lore_ambient_select"
-            )
-            chosen_ambient = ambients[sel_amb_idx]
-            st.caption(chosen_ambient["description"])
-
-        with c_amb2:
-            amb_vol = st.slider("Громкость фона под диктором (%):", min_value=5, max_value=30, value=12, step=1)
-
-        custom_upload = st.file_uploader("Или загрузите свой фоновый аудиофайл (.mp3):", type=["mp3"], key="ambient_custom_upload")
-        chosen_amb_path = None
-        if custom_upload:
-            saved_custom = mixer.assets_dir / custom_upload.name
-            saved_custom.write_bytes(custom_upload.read())
-            chosen_amb_path = saved_custom
-            st.success(f"Загружен: {custom_upload.name}")
-        elif chosen_ambient.get("path"):
-            chosen_amb_path = Path(chosen_ambient["path"])
-
-        master_audio_file = pm.audio_dir / "sleep_lore_master_audio.mp3"
-
-        if st.button("🎧 Свести диктора с фоновым эмбиентом", type="primary", use_container_width=True):
-            if not narration_file.exists():
-                st.error("Сначала создайте дикторскую начитку выше.")
-            else:
-                with st.spinner("Сведение звуковых слоев через FFmpeg..."):
-                    try:
-                        mixer.mix_voice_and_ambient(
-                            voice_path=narration_file,
-                            ambient_path=chosen_amb_path,
-                            output_path=master_audio_file,
-                            ambient_volume=amb_vol / 100.0,
-                            voice_volume=1.0
-                        )
-                        st.success("Мастер-дорожка успешно сведена!")
-                        st.rerun()
-                    except Exception as e:
-                        st.error(f"Ошибка сведения: {e}")
-
-        if master_audio_file.exists():
-            st.markdown("#### 🌟 Финальная мастер-дорожка (Голос + Эмбиент):")
-            st.audio(str(master_audio_file))
 
     # =========================================================================
     # ВКЛАДКА 4: СБОРКА 2-ЧАСОВОГО ВИДЕО
@@ -1011,9 +954,9 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         st.subheader("🎞️ 4. Высокоскоростная сборка 2-часового видео (Анти-Content ID)")
         st.caption("Автоматически склеивает видеошоты из библиотеки под длительность аудиокниги. Благодаря аппаратному Stream Copy 2-часовое видео монтируется всего за 1 минуту!")
 
-        final_audio = pm.audio_dir / "sleep_lore_master_audio.mp3"
+        final_audio = pm.audio_dir / "sleep_lore_narration_full.mp3"
         if not final_audio.exists():
-            final_audio = pm.audio_dir / "sleep_lore_narration_full.mp3"
+            final_audio = pm.audio_dir / "sleep_lore_master_audio.mp3"
 
         import importlib
         import modules.video_editor
@@ -1098,13 +1041,22 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             key="sleep_lore_anti_cid_frame",
             help="Помещает видеофрагменты в большое яркое окно (85% экрана) поверх звёздного фона, отражает по горизонтали и накладывает лёгкий фильтр + зерно. Надёжно защищает от блокировок YouTube."
         )
+        bfme2_frame_file = Path("assets/frames/bfme2_green_frame_loop.mp4")
+        use_bfme2_frame = st.checkbox(
+            "💍 Зелёная рамка Battle for Middle-earth II с крутящимся Кольцом внизу (для Властелина Колец)",
+            value=False,
+            key="sleep_lore_bfme2_frame",
+            help="Помещает арты или нарезанные сцены внутрь оригинальной зелёной рамки из игры BFME2 с вращающимся золотым Кольцом Всевластия внизу."
+        )
         custom_bg_up = st.file_uploader(
             "🖼️ Свой задний фон (опционально, JPG/PNG 1920×1080 — если не выбрано, используется тёмный звёздный фон):",
             type=["jpg", "jpeg", "png"],
             key="sleep_lore_custom_bg"
         )
         custom_bg_path = None
-        if custom_bg_up:
+        if use_bfme2_frame and bfme2_frame_file.exists():
+            custom_bg_path = bfme2_frame_file
+        elif custom_bg_up:
             custom_bg_path = pm.project_dir / "custom_sleep_bg.jpg"
             custom_bg_path.write_bytes(custom_bg_up.getvalue())
 
@@ -1202,6 +1154,8 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 if s2.get("line1"): st.session_state["lt2_l1"] = s2["line1"]
                 if s2.get("line2"): st.session_state["lt2_l2"] = s2["line2"]
                 if s3.get("top_text"): st.session_state["lt3_txt"] = s3["top_text"]
+                if loaded_cc.get("youtube_title"):
+                    st.session_state["lore_yt_title_preview"] = loaded_cc["youtube_title"]
             except Exception:
                 pass
 
@@ -1215,7 +1169,11 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             if not parts:
                 scr = pm.load_script()
                 if scr.strip():
-                    parts.append(scr[:4000])
+                    parts.append(scr[:5000])
+            if not parts:
+                scr_ss = st.session_state.get("lore_script_area", "").strip()
+                if scr_ss:
+                    parts.append(scr_ss[:5000])
             if not parts:
                 subj = st.session_state.get("lore_subject_input", "").strip()
                 if subj and not subj.startswith("Напишите тему"):
@@ -1261,6 +1219,8 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                                     st.session_state["lt2_l2"] = s2["line2"]
                                 if s3.get("top_text"):
                                     st.session_state["lt3_txt"] = s3["top_text"]
+                                if concepts.get("youtube_title"):
+                                    st.session_state["lore_yt_title_preview"] = concepts["youtube_title"]
                                 st.success("Подписи и запросы портретов обновлены под ваш ролик!")
                                 st.rerun()
                             except Exception as e:
@@ -1283,7 +1243,11 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             seo_txt_path = pm.project_dir / "youtube_seo.txt"
             if "lore_youtube_seo" not in st.session_state and seo_json_path.exists():
                 try:
-                    st.session_state["lore_youtube_seo"] = json.loads(seo_json_path.read_text(encoding="utf-8"))
+                    loaded_seo = json.loads(seo_json_path.read_text(encoding="utf-8"))
+                    st.session_state["lore_youtube_seo"] = loaded_seo
+                    st.session_state["lore_seo_title_out"] = loaded_seo.get("title", "")
+                    st.session_state["lore_seo_desc_out"] = loaded_seo.get("description", "")
+                    st.session_state["lore_seo_tags_out"] = loaded_seo.get("tags", "")
                 except Exception:
                     pass
 
@@ -1302,7 +1266,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                     parts_ctx.append(json.dumps(outline_list, ensure_ascii=False, indent=2))
                 for f_ch in ch_txts[:12]:
                     parts_ctx.append(f"=== {f_ch.stem} ===\n{f_ch.read_text(encoding='utf-8')[:600]}")
-                full_ctx = "\n\n".join(parts_ctx).strip() or pm.load_script()
+                full_ctx = "\n\n".join(parts_ctx).strip() or _collect_project_script_context()
 
                 if not full_ctx.strip():
                     st.warning("Сначала составьте план или сгенерируйте главы во вкладке 1.")
@@ -1333,6 +1297,9 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                             lore_gen_seo = modules.lore_script_generator.LoreScriptGenerator(client)
                             seo_data = lore_gen_seo.generate_youtube_seo(full_ctx, chapter_timings=chapter_timings or None)
                             st.session_state["lore_youtube_seo"] = seo_data
+                            st.session_state["lore_seo_title_out"] = seo_data.get("title", "")
+                            st.session_state["lore_seo_desc_out"] = seo_data.get("description", "")
+                            st.session_state["lore_seo_tags_out"] = seo_data.get("tags", "")
                             seo_json_path.write_text(json.dumps(seo_data, ensure_ascii=False, indent=2), encoding="utf-8")
                             seo_txt_path.write_text(
                                 f"ЗАГОЛОВОК:\n{seo_data.get('title', '')}\n\n"
@@ -1452,6 +1419,71 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                                 st.rerun()
                             except Exception as e:
                                 st.error(f"Ошибка загрузки: {e}")
+
+        # -----------------------------------------------------------------
+        # БЛОК Б2: ГЕНЕРАЦИЯ ПОРТРЕТОВ 2 ГЛАВНЫХ ГЕРОЕВ ТОЛЬКО ДЛЯ ОБЛОЖКИ
+        # -----------------------------------------------------------------
+        with st.expander("🎨 Сгенерировать портреты 2 главных героев (AI — только для обложки)", expanded=False):
+            st.caption("ИИ подберёт 2 главных персонажей из вашего сценария и сгенерирует для них эпичные портреты в `thumbnails/sources/` (работает через Fooocus/SD WebUI на RTX 4060 Ti, бесплатный `HF_TOKEN` в `.env` или платный Gemini Image ключ).")
+            if st.button("🧠 Подобрать промпты 2 героев из сценария", key="lore_btn_gen_hero_prompts"):
+                ctx_h = _collect_project_script_context()
+                if not ctx_h.strip():
+                    st.warning("Сначала составьте план или сгенерируйте сценарий во вкладке 1.")
+                else:
+                    with st.spinner("Подбор 2 главных героев и промптов..."):
+                        try:
+                            import importlib
+                            import modules.lore_script_generator
+                            importlib.reload(modules.lore_script_generator)
+                            hp_gen = modules.lore_script_generator.LoreScriptGenerator(GeminiClient(model_name=model_name))
+                            h_data = hp_gen.suggest_dual_hero_prompts(ctx_h)
+                            st.session_state["lore_hero1_name"] = h_data.get("hero1_name", "Герой 1")
+                            st.session_state["lore_hero1_prompt"] = h_data.get("hero1_prompt", "")
+                            st.session_state["lore_hero2_name"] = h_data.get("hero2_name", "Герой 2")
+                            st.session_state["lore_hero2_prompt"] = h_data.get("hero2_prompt", "")
+                            st.rerun()
+                        except Exception as e:
+                            st.error(f"Ошибка подбора героев: {e}")
+
+            ch_1, ch_2 = st.columns(2)
+            with ch_1:
+                h1_name = st.session_state.get("lore_hero1_name", "Герой 1 (левый)")
+                h1_prompt = st.text_area(
+                    f"Промпт — {h1_name}:",
+                    value=st.session_state.get("lore_hero1_prompt", "Epic cinematic close-up fantasy portrait of a noble elven king in dark emerald and gold robes, dramatic rim lighting, dark moody background, photorealistic film still, no text"),
+                    height=95,
+                    key="lore_hero1_prompt"
+                )
+                st.caption("📋 Копировать для чата Gemini:")
+                st.code(h1_prompt, language=None)
+            with ch_2:
+                h2_name = st.session_state.get("lore_hero2_name", "Герой 2 (правый)")
+                h2_prompt = st.text_area(
+                    f"Промпт — {h2_name}:",
+                    value=st.session_state.get("lore_hero2_prompt", "Epic cinematic close-up fantasy portrait of a dark armored lord with glowing amber eyes, dramatic firelight shadows, dark moody background, photorealistic film still, no text"),
+                    height=95,
+                    key="lore_hero2_prompt"
+                )
+                st.caption("📋 Копировать для чата Gemini:")
+                st.code(h2_prompt, language=None)
+
+            if st.button("✨ Сгенерировать портреты 2 героев для обложки", type="primary", use_container_width=True, key="lore_btn_generate_2_heroes"):
+                with st.spinner("Генерация портретов 2 главных героев..."):
+                    try:
+                        import importlib
+                        import modules.image_generator
+                        importlib.reload(modules.image_generator)
+                        ig = modules.image_generator.ImageGenerator()
+                        p1_out = refs_dir / "ai_hero_1.png"
+                        p2_out = refs_dir / "ai_hero_2.png"
+                        _, src1 = ig.generate_hero_portrait(h1_prompt, p1_out)
+                        _, src2 = ig.generate_hero_portrait(h2_prompt, p2_out)
+                        st.session_state["lt1_left_path"] = str(p1_out)
+                        st.session_state["lt1_right_path"] = str(p2_out)
+                        st.success(f"Оба портрета сгенерированы ({src1}) и подставлены в Стиль 1!")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Ошибка генерации: {e}")
 
         # Собираем все доступные исходные кадры: загруженные/найденные + стоп-кадры из нарезки фильмов
         uploaded_imgs = st.file_uploader(
@@ -1600,15 +1632,25 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         st.caption("Создаёт 25–35-секундный вертикальный тизер: «Не можешь уснуть? Послушай эту усыпляющую историю...» с бархатным голосом, субтитрами и призывом смотреть полное видео.")
 
         shorts_json_path = pm.project_dir / "shorts_teaser.json"
+        cur_proj_sh_key = str(pm.project_dir.resolve())
+        if st.session_state.get("_tab6_active_project") != cur_proj_sh_key:
+            st.session_state["_tab6_active_project"] = cur_proj_sh_key
+            for k_sh in ["lore_shorts_data", "sh_title_inp", "sh_top_inp", "sh_bot_inp", "sh_text_inp"]:
+                st.session_state.pop(k_sh, None)
+
         if "lore_shorts_data" not in st.session_state and shorts_json_path.exists():
             try:
-                st.session_state["lore_shorts_data"] = json.loads(shorts_json_path.read_text(encoding="utf-8"))
+                loaded_sh = json.loads(shorts_json_path.read_text(encoding="utf-8"))
+                st.session_state["lore_shorts_data"] = loaded_sh
+                st.session_state["sh_title_inp"] = loaded_sh.get("shorts_title", "")
+                st.session_state["sh_top_inp"] = loaded_sh.get("top_caption", "НЕ МОЖЕШЬ УСНУТЬ?")
+                st.session_state["sh_bot_inp"] = loaded_sh.get("bottom_cta", "ПОЛНАЯ ИСТОРИЯ НА КАНАЛЕ ↓")
+                st.session_state["sh_text_inp"] = loaded_sh.get("script_text", "")
             except Exception:
                 pass
 
         if st.button("✨ Придумать текст Shorts по сценарию проекта", type="primary", use_container_width=True, key="btn_gen_shorts_text"):
-            outline_p = pm.project_dir / "lore_outline.json"
-            ctx = outline_p.read_text(encoding="utf-8") if outline_p.exists() else pm.load_script()
+            ctx = _collect_project_script_context()
             if not ctx.strip():
                 st.warning("Сначала составьте план или напишите главы во вкладке 1.")
             else:
@@ -1620,6 +1662,10 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                         client = GeminiClient(model_name=model_name)
                         s_data = modules.lore_script_generator.LoreScriptGenerator(client).generate_shorts_teaser(ctx)
                         st.session_state["lore_shorts_data"] = s_data
+                        st.session_state["sh_title_inp"] = s_data.get("shorts_title", "")
+                        st.session_state["sh_top_inp"] = s_data.get("top_caption", "НЕ МОЖЕШЬ УСНУТЬ?")
+                        st.session_state["sh_bot_inp"] = s_data.get("bottom_cta", "ПОЛНАЯ ИСТОРИЯ НА КАНАЛЕ ↓")
+                        st.session_state["sh_text_inp"] = s_data.get("script_text", "")
                         shorts_json_path.write_text(json.dumps(s_data, ensure_ascii=False, indent=2), encoding="utf-8")
                         st.rerun()
                     except Exception as e:
@@ -1654,7 +1700,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 key="sh_clips_src_sel"
             )
         with c_sh_opt2:
-            sh_use_ambient = st.checkbox("🔥 Добавить тихий эмбиент костра (10%)", value=True, key="sh_amb_chk")
+            sh_use_ambient = st.checkbox("🔥 Добавить тихий эмбиент костра (10%)", value=False, key="sh_amb_chk")
 
         if sh_clips_src.startswith("💍"):
             sh_clips_dir = config.BASE_DIR / "clips_library" / "lotr"
@@ -1696,7 +1742,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                             if "whisper" in v_it["name"].lower():
                                 v_id = v_it["id"]
                                 break
-                        vs_c.synthesize_to_file(sh_text, sh_voice_wav, voice_sample_name=v_id, language="ru", speed=0.98, num_step=12, denoise=False, resume_cache=False)
+                        vs_c.synthesize_to_file(sh_text, sh_voice_wav, voice_sample_name=v_id, language="ru", speed=0.98, num_step=16, denoise=False, resume_cache=False)
                     else:
                         TTSSynthesizer(voice="ru-RU-DmitryNeural", rate="-5%").synthesize_to_file(sh_text, sh_voice_wav)
 
@@ -1705,8 +1751,10 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                         sh_stat.text("Наложение уютного эмбиента костра...")
                         sh_prog.progress(0.35)
                         mix = AmbientMixer()
-                        amb_list = mix.list_ambients()
-                        amb_p = Path(amb_list[0]["path"]) if amb_list and amb_list[0].get("path") else None
+                        amb_p = mix.ensure_preset_exists("campfire")
+                        if not (amb_p and amb_p.exists()):
+                            amb_list = [a for a in mix.list_available_ambients() if a.get("exists") and a.get("path")]
+                            amb_p = Path(amb_list[0]["path"]) if amb_list else None
                         if amb_p and amb_p.exists():
                             mix.mix_voice_and_ambient(sh_voice_wav, amb_p, sh_master_mp3, ambient_volume=0.10, voice_volume=1.0)
                             final_sh_audio = sh_master_mp3

@@ -135,17 +135,58 @@ def get_tts_model():
 
 
 def get_ref_text(speaker_wav: str) -> str:
-    """Читает транскрипт референса из .txt файла рядом с .wav (если есть) или кеша."""
+    """Читает актуальный транскрипт референса из .txt файла рядом с .wav/.mp3."""
     if not speaker_wav:
         return ""
-    if speaker_wav in _REF_TEXT_CACHE:
-        return _REF_TEXT_CACHE[speaker_wav]
     txt_path = Path(speaker_wav).with_suffix(".txt")
     if txt_path.exists():
+        mtime = txt_path.stat().st_mtime
+        cached = _REF_TEXT_CACHE.get(speaker_wav)
+        if cached and cached[0] == mtime:
+            return cached[1]
         txt = txt_path.read_text(encoding="utf-8").strip()
-        _REF_TEXT_CACHE[speaker_wav] = txt
+        _REF_TEXT_CACHE[speaker_wav] = (mtime, txt)
         return txt
     return ""
+
+
+def unload_tts_model():
+    """Освобождает видеопамять RTX 4060 Ti (8 GB) перед запуском тяжелой модели вроде VoxCPM 2."""
+    global _TTS_MODEL, _ACCENTIZER
+    import gc
+    _TTS_MODEL = None
+    gc.collect()
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            torch.cuda.ipc_collect()
+    except Exception:
+        pass
+    print("[*] Модель выгружена из VRAM по запросу /unload.")
+
+
+def polish_chunk_edges(wav_path: str, fade_in_ms: int = 15, fade_out_ms: int = 25, pad_ms: int = 120):
+    """Убирает любые щелчки и резкие согласные хвосты на границах каждого фрагмента."""
+    try:
+        import numpy as np
+        import soundfile as sf
+        audio, sr = sf.read(wav_path)
+        if audio.ndim > 1:
+            audio = audio.mean(axis=1)
+        n = len(audio)
+        if n > int(sr * 0.1):
+            fi = min(int(sr * fade_in_ms / 1000.0), n // 4)
+            fo = min(int(sr * fade_out_ms / 1000.0), n // 4)
+            if fi > 0:
+                audio[:fi] *= np.linspace(0.0, 1.0, fi, dtype=audio.dtype)
+            if fo > 0:
+                audio[-fo:] *= np.linspace(1.0, 0.0, fo, dtype=audio.dtype)
+            pad = np.zeros(int(sr * pad_ms / 1000.0), dtype=audio.dtype)
+            audio = np.concatenate([audio, pad])
+            sf.write(wav_path, audio, sr)
+    except Exception:
+        pass
 
 
 class XTTSRequestHandler(BaseHTTPRequestHandler):
@@ -191,10 +232,11 @@ class XTTSRequestHandler(BaseHTTPRequestHandler):
             except Exception as err:
                 gpu_info = f"No torch ({err})"
 
-            is_ready = (_TTS_MODEL is not None)
+            is_ready = (_LOAD_ERROR is None)
             resp = {
                 "status": "ok" if is_ready else "error",
                 "ready": is_ready,
+                "loaded": _TTS_MODEL is not None,
                 "error": _LOAD_ERROR,
                 "device": _DEVICE,
                 "gpu": gpu_info,
@@ -218,6 +260,15 @@ class XTTSRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
+        if self.path == "/unload":
+            unload_tts_model()
+            self.send_response(200)
+            self._send_cors_headers()
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"status": "unloaded"}')
+            return
+
         if self.path == "/synthesize":
             content_length = int(self.headers.get("Content-Length", 0))
             body = self.rfile.read(content_length).decode("utf-8")
@@ -281,6 +332,7 @@ class XTTSRequestHandler(BaseHTTPRequestHandler):
                             top_k=int(data.get("top_k", 40)),
                         )
 
+                    polish_chunk_edges(tmp_out)
                     audio_bytes = Path(tmp_out).read_bytes()
                     audio_b64 = base64.b64encode(audio_bytes).decode("utf-8")
 
@@ -316,17 +368,18 @@ class XTTSRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
 
-def run_server(port: int = 8020):
+def run_server(port: int = 8020, lazy: bool = False):
     print("=" * 60)
     print("  🚀 ЛОКАЛЬНЫЙ СЕРВЕР НЕЙРООЗВУЧКИ F5-TTS RUSSIAN v4")
     print("  📍 Порт: http://127.0.0.1:8020")
     print("  📁 Директория голосов:", VOICES_DIR)
     print("=" * 60)
 
-    try:
-        get_tts_model()
-    except Exception as e:
-        print(f"[!] Внимание: Модель загрузится при первом запросе ({e})")
+    if not lazy:
+        try:
+            get_tts_model()
+        except Exception as e:
+            print(f"[!] Внимание: Модель загрузится при первом запросе ({e})")
 
     server_address = ("127.0.0.1", port)
     httpd = HTTPServer(server_address, XTTSRequestHandler)
@@ -341,5 +394,6 @@ def run_server(port: int = 8020):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Local Neural TTS Server (F5-TTS Russian v4)")
     parser.add_argument("--port", type=int, default=8020, help="Порт сервера (по умолчанию 8020)")
+    parser.add_argument("--lazy", action="store_true", help="Не занимать VRAM до первого запроса синтеза")
     args = parser.parse_args()
-    run_server(args.port)
+    run_server(args.port, lazy=args.lazy)

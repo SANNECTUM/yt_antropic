@@ -40,6 +40,8 @@ def get_gemini_api_key() -> str:
 BASE_DIR = Path(__file__).resolve().parent
 PROJECTS_DIR = BASE_DIR / "projects"
 PROJECTS_DIR.mkdir(exist_ok=True)
+MOVIES_DIR = BASE_DIR / "movies"
+MOVIES_DIR.mkdir(exist_ok=True)
 
 # API Ключ Gemini (Google AI Studio)
 GEMINI_API_KEY = get_gemini_api_key()

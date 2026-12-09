@@ -8,6 +8,7 @@ env/
 venv/
 .venv/
 .venv_xtts/
+.venv_voxcpm/
 ENV/
 *.zip
 
@@ -58,3 +59,9 @@ projects/**/*.mp4
 
 # Keep personal voice samples private locally
 assets/voices/david*
+
+# Source movies & chopped clips (Sleep Lore)
+movies/
+clips_library/
+assets/ambients/*.mp3
+projects/**/clips/
