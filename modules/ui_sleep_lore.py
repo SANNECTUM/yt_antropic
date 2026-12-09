@@ -126,7 +126,6 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
 
             col_all_gen, col_all_opt = st.columns([1, 2])
             with col_all_opt:
-                skip_existing_ch = st.checkbox("Пропускать уже написанные главы (продолжить с места обрыва)", value=True, key="lore_skip_existing_ch")
                 use_human_pro = st.checkbox(
                     "🧠 Живой авторский стиль (факты из Wiki + проход редактора против ИИ-штампов)",
                     value=True,
@@ -168,10 +167,6 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                         for c_idx, ch_info in enumerate(saved_outline):
                             ch_num = ch_info.get("chapter_number", c_idx + 1)
                             ch_file = chapters_dir / f"chapter_{ch_num:02d}.txt"
-                            if skip_existing_ch and ch_file.exists() and ch_file.stat().st_size > 200:
-                                prev_summary = ch_info.get("summary", "")
-                                prog_bar.progress((c_idx + 1) / len(saved_outline))
-                                continue
 
                             status_text.text(f"Написание Главы {ch_num}/{len(saved_outline)}: {ch_info.get('title', '')}...")
                             prog_bar.progress(c_idx / len(saved_outline))
@@ -808,15 +803,14 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         chapters_audio_dir = pm.audio_dir / "chapters"
         chapters_audio_dir.mkdir(parents=True, exist_ok=True)
         target_audio_name = "sleep_lore_narration_full.mp3"
-        force_revoice = False
+        force_revoice = True
 
         if tts_mode.startswith("📚"):
             voiced_cnt = sum(1 for f in existing_chs if (chapters_audio_dir / f"{f.stem}.mp3").exists())
             st.info(
                 f"Найдено глав: **{len(existing_chs)}** | Уже озвучено на диске: **{voiced_cnt}/{len(existing_chs)}**. "
-                f"Каждая глава сохраняется отдельно в `audio/chapters/` и затем бесшовно склеивается в `sleep_lore_narration_full.mp3` — прогресс никогда не пропадет!"
+                f"При запуске все главы будут озвучены заново под актуальный сценарий и объединены в `sleep_lore_narration_full.mp3`."
             )
-            force_revoice = st.checkbox("Переозвучить заново даже уже готовые главы", value=False, key="lore_force_revoice_chs")
         elif tts_mode.startswith("📄"):
             if existing_chs:
                 ch_map = {f.name: f for f in existing_chs}
