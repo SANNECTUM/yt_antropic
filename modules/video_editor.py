@@ -305,9 +305,9 @@ class VideoEditor:
                     f"crop=iw*0.92:ih*0.92,scale={fg_w}:{fg_h},setsar=1,hflip,"
                     f"eq=contrast=1.06:brightness=0.06:saturation=0.92:gamma=1.15,"
                     f"vignette=PI/7[fg];"
-                    f"[bg][fg]overlay={ov_xy}:shortest=1,format=rgb24[base_rgb];"
-                    f"[2:v]fps=24,setsar=1,format=rgb24[sp_rgb];"
-                    f"[base_rgb][sp_rgb]blend=all_mode=screen:shortest=1,format=yuv420p[vout]"
+                    f"[bg][fg]overlay={ov_xy}:shortest=1[base_v];"
+                    f"[2:v]fps=24,setsar=1,colorkey=0x000000:0.08:0.20[sp_v];"
+                    f"[base_v][sp_v]overlay=shortest=1[vout]"
                 )
             else:
                 filter_complex = (
@@ -554,9 +554,9 @@ class VideoEditor:
                 else:
                     if has_sparks:
                         fc_no_bg = (
-                            f"[0:v]{kb_filter},scale=1920:1080,setsar=1,format=rgb24[base_rgb];"
-                            f"[1:v]fps=24,setsar=1,format=rgb24[sp_rgb];"
-                            f"[base_rgb][sp_rgb]blend=all_mode=screen:shortest=1,format=yuv420p[vout]"
+                            f"[0:v]{kb_filter},scale=1920:1080,setsar=1[base_v];"
+                            f"[1:v]fps=24,setsar=1,colorkey=0x000000:0.08:0.20[sp_v];"
+                            f"[base_v][sp_v]overlay=shortest=1[vout]"
                         )
                         bake_cmd = [
                             self.ffmpeg_exe, "-y",
