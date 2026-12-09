@@ -1118,6 +1118,14 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             key="sleep_lore_bfme2_frame",
             help="Помещает арты или нарезанные сцены внутрь оригинальной зелёной рамки из игры BFME2 с вращающимся золотым Кольцом Всевластия внизу."
         )
+        sparks_file = Path("assets/overlays/stardust_loop.mp4")
+        use_sparks_overlay = st.checkbox(
+            "✨ Добавить лёгкие золотые искры поверх видео (Звёздная пыль)",
+            value=True,
+            key="sleep_lore_sparks_overlay",
+            help="Деликатные мерцающие золотые искорки, медленно плывущие поверх всего видео."
+        )
+        sparks_path_arg = sparks_file if (use_sparks_overlay and sparks_file.exists()) else None
         custom_bg_up = st.file_uploader(
             "🖼️ Свой задний фон (опционально, JPG/PNG 1920×1080 — если не выбрано, используется тёмный звёздный фон):",
             type=["jpg", "jpeg", "png"],
@@ -1152,6 +1160,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                                 output_path=final_video_out,
                                 slide_duration_sec=float(slide_dur_sec),
                                 bg_image_path=custom_bg_path,
+                                sparks_overlay_path=sparks_path_arg,
                                 progress_callback=montage_callback
                             )
                         else:
@@ -1162,6 +1171,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                                 anti_content_id_frame=anti_cid_frame,
                                 bg_image_path=custom_bg_path,
                                 max_clip_dur=clip_max_dur,
+                                sparks_overlay_path=sparks_path_arg,
                                 progress_callback=montage_callback
                             )
                         st.success("Финал готов!")

@@ -217,6 +217,7 @@ class VideoEditor:
         anti_content_id_frame: bool = True,
         bg_image_path: Optional[Path] = None,
         max_clip_dur: Optional[float] = None,
+        sparks_overlay_path: Optional[Path] = None,
         progress_callback: Optional[Callable[[float, str], None]] = None
     ) -> Path:
         """
@@ -282,9 +283,11 @@ class VideoEditor:
 
             bg_stat = bg_file.stat()
             is_video_bg = bg_file.suffix.lower() in (".mp4", ".webm", ".mov")
+            has_sparks = bool(sparks_overlay_path and sparks_overlay_path.exists())
             dur_tag = f"d{max_clip_dur:.1f}" if (max_clip_dur and max_clip_dur > 0) else "full"
             frame_tag = "bfme2_v1" if is_video_bg else "85_bright_v2"
-            bg_sig = hashlib.md5(f"{bg_file.name}|{bg_stat.st_size}|{int(bg_stat.st_mtime)}|{frame_tag}|{dur_tag}".encode()).hexdigest()[:10]
+            sp_tag = f"_sp_{sparks_overlay_path.stem}" if has_sparks else ""
+            bg_sig = hashlib.md5(f"{bg_file.name}|{bg_stat.st_size}|{int(bg_stat.st_mtime)}|{frame_tag}|{dur_tag}{sp_tag}".encode()).hexdigest()[:10]
             framed_dir = output_path.parent / "render" / f"framed_clips_{bg_sig}"
             framed_dir.mkdir(parents=True, exist_ok=True)
 
@@ -295,14 +298,26 @@ class VideoEditor:
             )
             fg_w, fg_h = (1680, 640) if is_video_bg else (1632, 918)
             ov_xy = "122:218" if is_video_bg else "(W-w)/2:(H-h)/2"
-            filter_complex = (
-                f"[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1[bg];"
-                f"[1:v]scale={fg_w}:{fg_h}:force_original_aspect_ratio=increase,crop={fg_w}:{fg_h},"
-                f"crop=iw*0.92:ih*0.92,scale={fg_w}:{fg_h},setsar=1,hflip,"
-                f"eq=contrast=1.06:brightness=0.06:saturation=0.92:gamma=1.15,"
-                f"vignette=PI/7[fg];"
-                f"[bg][fg]overlay={ov_xy}:shortest=1[vout]"
-            )
+            if has_sparks:
+                filter_complex = (
+                    f"[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1[bg];"
+                    f"[1:v]scale={fg_w}:{fg_h}:force_original_aspect_ratio=increase,crop={fg_w}:{fg_h},"
+                    f"crop=iw*0.92:ih*0.92,scale={fg_w}:{fg_h},setsar=1,hflip,"
+                    f"eq=contrast=1.06:brightness=0.06:saturation=0.92:gamma=1.15,"
+                    f"vignette=PI/7[fg];"
+                    f"[bg][fg]overlay={ov_xy}:shortest=1,format=rgb24[base_rgb];"
+                    f"[2:v]fps=24,setsar=1,format=rgb24[sp_rgb];"
+                    f"[base_rgb][sp_rgb]blend=all_mode=screen:shortest=1,format=yuv420p[vout]"
+                )
+            else:
+                filter_complex = (
+                    f"[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1[bg];"
+                    f"[1:v]scale={fg_w}:{fg_h}:force_original_aspect_ratio=increase,crop={fg_w}:{fg_h},"
+                    f"crop=iw*0.92:ih*0.92,scale={fg_w}:{fg_h},setsar=1,hflip,"
+                    f"eq=contrast=1.06:brightness=0.06:saturation=0.92:gamma=1.15,"
+                    f"vignette=PI/7[fg];"
+                    f"[bg][fg]overlay={ov_xy}:shortest=1[vout]"
+                )
 
             # Определяем уникальные клипы, реально попавшие в плейлист
             unique_needed = list(dict.fromkeys(playlist_clips))
@@ -321,11 +336,13 @@ class VideoEditor:
                         if is_video_bg
                         else ["-loop", "1", "-framerate", "24", "-i", str(bg_file)]
                     )
+                    sp_in_args = ["-stream_loop", "-1", "-i", str(sparks_overlay_path)] if has_sparks else []
                     bake_cmd = [
                         self.ffmpeg_exe, "-y",
                         *bg_in_args,
                         *trim_args,
                         "-i", str(src_clip),
+                        *sp_in_args,
                         "-filter_complex", filter_complex,
                         "-map", "[vout]",
                         *v_codec_args,
@@ -405,6 +422,7 @@ class VideoEditor:
         output_path: Path,
         slide_duration_sec: float = 16.0,
         bg_image_path: Optional[Path] = None,
+        sparks_overlay_path: Optional[Path] = None,
         progress_callback: Optional[Callable[[float, str], None]] = None
     ) -> Path:
         """
@@ -450,10 +468,12 @@ class VideoEditor:
         )
 
         is_video_bg = bool(bg_file and bg_file.suffix.lower() in (".mp4", ".webm", ".mov"))
+        has_sparks = bool(sparks_overlay_path and sparks_overlay_path.exists())
         tw, th = (1680, 640) if is_video_bg else (1632, 918)
         ov_xy = "122:218" if is_video_bg else "(W-w)/2:(H-h)/2"
+        sp_tag = f"_sp_{sparks_overlay_path.stem}" if has_sparks else ""
         bg_sig = hashlib.md5(
-            f"{bg_file.name if bg_file else 'nobg'}|{int(slide_duration_sec)}|{'bfme2' if is_video_bg else 'art_kb_v1'}".encode()
+            f"{bg_file.name if bg_file else 'nobg'}|{int(slide_duration_sec)}|{'bfme2' if is_video_bg else 'art_kb_v1'}{sp_tag}".encode()
         ).hexdigest()[:10]
         art_cache_dir = output_path.parent / "render" / f"art_clips_{bg_sig}"
         art_cache_dir.mkdir(parents=True, exist_ok=True)
@@ -500,20 +520,31 @@ class VideoEditor:
                     f"setsar=1,eq=contrast=1.04:brightness=0.02:gamma=1.06,vignette=PI/7"
                 )
                 if bg_file:
-                    fc = (
-                        f"[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1[bg];"
-                        f"[1:v]{kb_filter}[fg];"
-                        f"[bg][fg]overlay={ov_xy}:shortest=1[vout]"
-                    )
+                    if has_sparks:
+                        fc = (
+                            f"[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1[bg];"
+                            f"[1:v]{kb_filter}[fg];"
+                            f"[bg][fg]overlay={ov_xy}:shortest=1,format=rgb24[base_rgb];"
+                            f"[2:v]fps=24,setsar=1,format=rgb24[sp_rgb];"
+                            f"[base_rgb][sp_rgb]blend=all_mode=screen:shortest=1,format=yuv420p[vout]"
+                        )
+                    else:
+                        fc = (
+                            f"[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1[bg];"
+                            f"[1:v]{kb_filter}[fg];"
+                            f"[bg][fg]overlay={ov_xy}:shortest=1[vout]"
+                        )
                     bg_in_args = (
                         ["-stream_loop", "-1", "-t", f"{slide_duration_sec:.2f}", "-i", str(bg_file)]
                         if is_video_bg
                         else ["-loop", "1", "-framerate", "24", "-t", f"{slide_duration_sec:.2f}", "-i", str(bg_file)]
                     )
+                    sp_in_args = ["-stream_loop", "-1", "-t", f"{slide_duration_sec:.2f}", "-i", str(sparks_overlay_path)] if has_sparks else []
                     bake_cmd = [
                         self.ffmpeg_exe, "-y",
                         *bg_in_args,
                         "-i", str(prep_jpg),
+                        *sp_in_args,
                         "-filter_complex", fc,
                         "-map", "[vout]",
                         *v_codec_args,
@@ -521,14 +552,31 @@ class VideoEditor:
                         str(clip_out)
                     ]
                 else:
-                    bake_cmd = [
-                        self.ffmpeg_exe, "-y",
-                        "-i", str(prep_jpg),
-                        "-vf", f"{kb_filter},scale=1920:1080",
-                        *v_codec_args,
-                        "-r", "24", "-video_track_timescale", "12288", "-pix_fmt", "yuv420p", "-an",
-                        str(clip_out)
-                    ]
+                    if has_sparks:
+                        fc_no_bg = (
+                            f"[0:v]{kb_filter},scale=1920:1080,setsar=1,format=rgb24[base_rgb];"
+                            f"[1:v]fps=24,setsar=1,format=rgb24[sp_rgb];"
+                            f"[base_rgb][sp_rgb]blend=all_mode=screen:shortest=1,format=yuv420p[vout]"
+                        )
+                        bake_cmd = [
+                            self.ffmpeg_exe, "-y",
+                            "-i", str(prep_jpg),
+                            "-stream_loop", "-1", "-t", f"{slide_duration_sec:.2f}", "-i", str(sparks_overlay_path),
+                            "-filter_complex", fc_no_bg,
+                            "-map", "[vout]",
+                            *v_codec_args,
+                            "-r", "24", "-video_track_timescale", "12288", "-pix_fmt", "yuv420p", "-an",
+                            str(clip_out)
+                        ]
+                    else:
+                        bake_cmd = [
+                            self.ffmpeg_exe, "-y",
+                            "-i", str(prep_jpg),
+                            "-vf", f"{kb_filter},scale=1920:1080",
+                            *v_codec_args,
+                            "-r", "24", "-video_track_timescale", "12288", "-pix_fmt", "yuv420p", "-an",
+                            str(clip_out)
+                        ]
                 subprocess.run(bake_cmd, capture_output=True, errors="ignore")
                 prep_jpg.unlink(missing_ok=True)
 
