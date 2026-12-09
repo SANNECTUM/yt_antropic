@@ -825,6 +825,41 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             else:
                 st.warning("Главы в папке `chapters/` пока не созданы.")
 
+        # Настройки фоновой мелодии / эмбиента (накладывается сразу после озвучки или вручную)
+        mixer = AmbientMixer()
+        ambients = mixer.list_available_ambients()
+        master_audio_file = pm.audio_dir / "sleep_lore_master_audio.mp3"
+
+        with st.expander("🎵 Фоновая мелодия / эмбиент поверх озвучки", expanded=True):
+            auto_mix_ambient = st.checkbox(
+                "🎶 Сразу автоматически накладывать фоновую мелодию поверх готовой озвучки",
+                value=True,
+                key="lore_auto_mix_amb"
+            )
+            c_amb1, c_amb2 = st.columns([2, 1])
+            with c_amb1:
+                amb_names = [a["name"] for a in ambients]
+                sel_amb_idx = st.selectbox(
+                    "Фоновая звуковая подложка:",
+                    range(len(ambients)),
+                    format_func=lambda i: amb_names[i],
+                    key="lore_ambient_select"
+                )
+                chosen_ambient = ambients[sel_amb_idx]
+                st.caption(chosen_ambient["description"])
+            with c_amb2:
+                amb_vol = st.slider("Громкость фона (%):", min_value=4, max_value=30, value=10, step=1, key="lore_amb_vol_slider")
+
+            custom_upload = st.file_uploader("Или загрузите свою фоновую мелодию (.mp3):", type=["mp3"], key="ambient_custom_upload")
+            chosen_amb_path = None
+            if custom_upload:
+                saved_custom = mixer.assets_dir / custom_upload.name
+                saved_custom.write_bytes(custom_upload.read())
+                chosen_amb_path = saved_custom
+                st.success(f"Загружен: {custom_upload.name}")
+            elif chosen_ambient.get("path"):
+                chosen_amb_path = Path(chosen_ambient["path"])
+
         btn_disabled = (use_voicestudio and not is_vs_on) or (use_xtts and not is_xtts_on) or (use_voxcpm and not is_vox_installed)
         if st.button("🎙️ Запустить озвучку диктором", type="primary", use_container_width=True, disabled=btn_disabled):
             p_bar = st.progress(0.0)
@@ -906,6 +941,15 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                                 capture_output=True, text=True, errors="ignore"
                             )
                             concat_txt.unlink(missing_ok=True)
+                        if auto_mix_ambient and chosen_amb_path and out_full.exists():
+                            status_box.text("Наложение фоновой мелодии поверх озвучки...")
+                            mixer.mix_voice_and_ambient(
+                                voice_path=out_full,
+                                ambient_path=chosen_amb_path,
+                                output_path=master_audio_file,
+                                ambient_volume=amb_vol / 100.0,
+                                voice_volume=1.0
+                            )
                         p_bar.progress(1.0)
                         st.success(f"Все главы ({len(chapter_mp3s)} шт.) озвучены и объединены в `{out_full.name}`!")
                         st.rerun()
@@ -918,6 +962,14 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                         out_audio = pm.audio_dir / target_audio_name
                         with st.spinner("Синтез речи на RTX 4060 Ti..."):
                             run_single_synthesis(text_to_speak, out_audio)
+                        if auto_mix_ambient and chosen_amb_path and out_audio.exists():
+                            mixer.mix_voice_and_ambient(
+                                voice_path=out_audio,
+                                ambient_path=chosen_amb_path,
+                                output_path=master_audio_file,
+                                ambient_volume=amb_vol / 100.0,
+                                voice_volume=1.0
+                            )
                         st.success(f"Озвучка готова! Сохранено в `{out_audio.name}`")
                         st.rerun()
 
@@ -944,8 +996,29 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         if not narration_file.exists() and (pm.audio_dir / "sleep_lore_narration_full.mp3").exists():
             narration_file = pm.audio_dir / "sleep_lore_narration_full.mp3"
         if narration_file.exists():
-            st.markdown(f"**🎧 Готовая озвучка (можно сразу переходить во вкладку «4. Монтаж»):** `{narration_file.name}`")
+            st.markdown(f"**🎧 Чистая дикторская речь:** `{narration_file.name}`")
             st.audio(str(narration_file))
+            if st.button("🎧 Наложить / обновить фоновую мелодию на готовую озвучку", use_container_width=True, key="btn_manual_mix_amb"):
+                if not chosen_amb_path:
+                    st.error("Выберите фоновую мелодию выше.")
+                else:
+                    with st.spinner("Наложение фоновой мелодии через FFmpeg..."):
+                        try:
+                            mixer.mix_voice_and_ambient(
+                                voice_path=narration_file,
+                                ambient_path=chosen_amb_path,
+                                output_path=master_audio_file,
+                                ambient_volume=amb_vol / 100.0,
+                                voice_volume=1.0
+                            )
+                            st.success("Фоновая мелодия наложена!")
+                            st.rerun()
+                        except Exception as e:
+                            st.error(f"Ошибка сведения: {e}")
+
+        if master_audio_file.exists():
+            st.markdown("#### 🌟 Финальная дорожка (Голос + Мелодия):")
+            st.audio(str(master_audio_file))
 
     # =========================================================================
     # ВКЛАДКА 4: СБОРКА 2-ЧАСОВОГО ВИДЕО
@@ -954,9 +1027,12 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         st.subheader("🎞️ 4. Высокоскоростная сборка 2-часового видео (Анти-Content ID)")
         st.caption("Автоматически склеивает видеошоты из библиотеки под длительность аудиокниги. Благодаря аппаратному Stream Copy 2-часовое видео монтируется всего за 1 минуту!")
 
-        final_audio = pm.audio_dir / "sleep_lore_narration_full.mp3"
-        if not final_audio.exists():
-            final_audio = pm.audio_dir / "sleep_lore_master_audio.mp3"
+        narr_full = pm.audio_dir / "sleep_lore_narration_full.mp3"
+        master_aud = pm.audio_dir / "sleep_lore_master_audio.mp3"
+        if master_aud.exists() and (not narr_full.exists() or master_aud.stat().st_mtime >= narr_full.stat().st_mtime):
+            final_audio = master_aud
+        else:
+            final_audio = narr_full
 
         import importlib
         import modules.video_editor
