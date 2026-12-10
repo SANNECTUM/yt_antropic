@@ -66,12 +66,18 @@ class SleepLoreAutopilotRunner:
         if resume_existing and outline_file.exists():
             try:
                 loaded = json.loads(outline_file.read_text(encoding="utf-8"))
-                if isinstance(loaded, list) and loaded:
+                if isinstance(loaded, list) and len(loaded) == num_chapters:
                     outline = loaded
             except Exception:
                 outline = []
 
+        reused_outline = bool(outline)
         if not outline:
+            # Новый план (или изменилось число глав): очищаем старые главы и их аудио, чтобы не смешать
+            for old_ch in self.pm.chapters_dir.glob("chapter_*.txt"):
+                old_ch.unlink(missing_ok=True)
+            for old_mp3 in (self.pm.audio_dir / "chapters").glob("chapter_*.mp3"):
+                old_mp3.unlink(missing_ok=True)
             outline = self.lore_gen.generate_outline(subject, num_chapters=num_chapters, lang=lang)
             outline_file.write_text(json.dumps(outline, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -85,7 +91,7 @@ class SleepLoreAutopilotRunner:
             self._emit(cb, 0.05 + 0.17 * (idx / total), f"✍️ Шаг 1/6 ({lang.upper()}): Глава {idx + 1}/{total} — {ch.get('title', '')}...")
 
             text = ""
-            if resume_existing and ch_file.exists():
+            if resume_existing and reused_outline and ch_file.exists():
                 text = ch_file.read_text(encoding="utf-8", errors="ignore").strip()
 
             if not text:
