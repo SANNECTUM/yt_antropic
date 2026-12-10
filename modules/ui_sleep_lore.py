@@ -464,42 +464,105 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                     u_prog = st.progress(0.0)
                     u_stat = st.empty()
                     try:
-                        import importlib
+                        import importlib, hashlib
+                        import numpy as np
                         import modules.lore_script_generator
                         import modules.web_image_search
                         from PIL import Image
                         importlib.reload(modules.lore_script_generator)
-                        n_queries = max(8, ussr_target_cnt // 3)
+
+                        def _img_dhash(img_p: Path) -> str:
+                            with Image.open(img_p) as im_d:
+                                im_d = im_d.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
+                                arr = np.asarray(im_d)
+                                return "".join("1" if b else "0" for b in (arr[:, 1:] > arr[:, :-1]).flatten())
+
+                        seen_urls = set()
+                        seen_md5 = set()
+                        seen_dhash = []
+                        for old_f in art_scenes_dir_u.iterdir():
+                            if old_f.is_file() and old_f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
+                                try:
+                                    seen_md5.add(hashlib.md5(old_f.read_bytes()).hexdigest())
+                                    seen_dhash.append(_img_dhash(old_f))
+                                except Exception:
+                                    pass
+
+                        n_queries = max(10, ussr_target_cnt // 3)
                         u_stat.text("Подбор архивных запросов через Gemini...")
                         queries = modules.lore_script_generator.LoreScriptGenerator(GeminiClient(model_name=model_name)).suggest_ussr_archive_queries(ctx_u, count=n_queries)
                         searcher = modules.web_image_search.WebImageSearcher()
                         saved = 0
+                        skipped_dups = 0
                         for qi, q in enumerate(queries):
                             if saved >= ussr_target_cnt:
                                 break
                             u_prog.progress(min(1.0, (qi + 1) / max(1, len(queries))))
-                            u_stat.text(f"Поиск [{qi+1}/{len(queries)}]: {q} (скачано {saved})")
-                            hits = searcher.search(q, engine="all", limit=6)
+                            u_stat.text(f"Поиск [{qi+1}/{len(queries)}]: {q} (уникальных {saved}, дублей отсеяно {skipped_dups})")
+                            hits = searcher.search(q, engine="all", limit=8)
                             got_for_q = 0
                             for hi, h in enumerate(hits):
                                 if saved >= ussr_target_cnt or got_for_q >= 3:
                                     break
+                                img_u = h.get("image_url", "")
+                                if not img_u or img_u in seen_urls:
+                                    skipped_dups += 1
+                                    continue
+                                seen_urls.add(img_u)
                                 dest = art_scenes_dir_u / f"ussr_{qi+1:02d}_{hi+1}.jpg"
                                 try:
-                                    searcher.download_image(h["image_url"], dest, thumb_url=h.get("thumb_url"))
+                                    searcher.download_image(img_u, dest, thumb_url=h.get("thumb_url"))
+                                    f_md5 = hashlib.md5(dest.read_bytes()).hexdigest()
+                                    if f_md5 in seen_md5:
+                                        dest.unlink(missing_ok=True)
+                                        skipped_dups += 1
+                                        continue
                                     with Image.open(dest) as im_chk:
                                         if im_chk.width < 450 or im_chk.height < 300:
                                             dest.unlink(missing_ok=True)
                                             continue
+                                    dh = _img_dhash(dest)
+                                    if any(sum(a != b for a, b in zip(dh, prev)) <= 4 for prev in seen_dhash):
+                                        dest.unlink(missing_ok=True)
+                                        skipped_dups += 1
+                                        continue
+                                    seen_md5.add(f_md5)
+                                    seen_dhash.append(dh)
                                     saved += 1
                                     got_for_q += 1
                                 except Exception:
                                     dest.unlink(missing_ok=True)
                         u_prog.progress(1.0)
-                        st.success(f"Готово! Скачано {saved} архивных фото в `art_scenes/`.")
+                        st.success(f"Готово! Скачано {saved} уникальных архивных фото в `art_scenes/` (отсеяно дублей: {skipped_dups}).")
                         st.rerun()
                     except Exception as e:
                         st.error(f"Ошибка пакетного сбора: {e}")
+
+            if st.button("🧹 Удалить дубликаты фото в art_scenes/", use_container_width=True, key="btn_dedup_art_scenes"):
+                import hashlib, numpy as np
+                from PIL import Image
+                art_d = pm.project_dir / "art_scenes"
+                if art_d.exists():
+                    seen_m, seen_dh, rm_cnt = set(), [], 0
+                    for f_i in sorted(art_d.iterdir()):
+                        if not (f_i.is_file() and f_i.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")):
+                            continue
+                        try:
+                            m = hashlib.md5(f_i.read_bytes()).hexdigest()
+                            with Image.open(f_i) as im_d:
+                                arr = np.asarray(im_d.convert("L").resize((9, 8), Image.Resampling.LANCZOS))
+                                dh = "".join("1" if b else "0" for b in (arr[:, 1:] > arr[:, :-1]).flatten())
+                            if m in seen_m or any(sum(a != b for a, b in zip(dh, prev)) <= 4 for prev in seen_dh):
+                                f_i.unlink(missing_ok=True)
+                                rm_cnt += 1
+                            else:
+                                seen_m.add(m)
+                                seen_dh.append(dh)
+                        except Exception:
+                            f_i.unlink(missing_ok=True)
+                            rm_cnt += 1
+                    st.success(f"Удалено дубликатов: {rm_cnt}, осталось уникальных: {len(seen_dh)}")
+                    st.rerun()
 
         with st.expander("🖼️ Арты с Wiki / Fandom (0% Content ID, без генерации ИИ и траты токенов)", expanded=True):
             st.caption("Скачивает готовые иллюстрации из энциклопедий (lotr.fandom.com, shadowofwar.fandom.com, harrypotter.fandom.com) в папку `art_scenes/` проекта.")
