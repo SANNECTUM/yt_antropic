@@ -140,11 +140,22 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             ap_amb_preset = ap_amb_choices[ap_amb_idx][0]
             ap_amb_vol = st.slider("Громкость фона (%):", min_value=4, max_value=25, value=10, step=1, key="ap_amb_vol")
 
-        c_opt1, c_opt2 = st.columns(2)
+        c_opt1, c_opt2, c_opt3 = st.columns(3)
         with c_opt1:
-            ap_gen_shorts = st.checkbox("📱 Также собрать Shorts-тизер (9:16)", value=True, key="ap_gen_shorts")
+            ap_lang_choice = st.selectbox(
+                "🌍 Язык видео:",
+                [
+                    ("ru", "🇷🇺 Русский (ru)"),
+                    ("es", "🇪🇸 Испанский (es)"),
+                    ("both", "🌍 Оба языка подряд (RU + ES)"),
+                ],
+                format_func=lambda x: x[1],
+                key="ap_lang_sel"
+            )[0]
         with c_opt2:
-            ap_resume = st.checkbox("♻️ Продолжать с уже готовых глав и аудио (не делать повторно)", value=True, key="ap_resume_existing")
+            ap_gen_shorts = st.checkbox("📱 Также собрать Shorts-тизер (9:16)", value=True, key="ap_gen_shorts")
+        with c_opt3:
+            ap_resume = st.checkbox("♻️ Продолжать с уже готовых глав и аудио", value=True, key="ap_resume_existing")
 
         if st.button("🚀 ЗАПУСТИТЬ АВТОПИЛОТ ПОД КЛЮЧ", type="primary", use_container_width=True, key="btn_run_sleep_autopilot"):
             if not ap_subject.strip() or ap_subject.strip().startswith("Напишите тему"):
@@ -153,47 +164,71 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 ap_prog = st.progress(0.0)
                 ap_stat = st.empty()
                 try:
-                    runner = SleepLoreAutopilotRunner(pm, model_name=model_name)
-                    res = runner.run(
-                        subject=ap_subject.strip(),
-                        num_chapters=ap_num_chapters,
-                        visual_mode=ap_vis_mode,
-                        slide_dur_sec=float(ap_slide_dur),
-                        voice_id=ap_voice_id,
-                        vs_speed=ap_vs_speed,
-                        vs_steps=ap_vs_steps,
-                        vs_denoise=False,
-                        ambient_preset=ap_amb_preset,
-                        ambient_vol_pct=ap_amb_vol,
-                        use_bw_film=ap_bw_film,
-                        use_bfme2_frame=ap_bfme2_frame,
-                        use_sparks_overlay=ap_sparks,
-                        generate_shorts=ap_gen_shorts,
-                        resume_existing=ap_resume,
-                        progress_callback=lambda p, m: (ap_prog.progress(p), ap_stat.text(m)),
-                    )
-                    st.session_state["ap_last_result"] = res
+                    langs_to_run = ["ru", "es"] if ap_lang_choice == "both" else [ap_lang_choice]
+                    all_results = []
+                    for l_idx, cur_lang in enumerate(langs_to_run):
+                        target_pm = pm
+                        if ap_lang_choice == "both" and cur_lang == "es":
+                            target_pm = ProjectManager(f"{pm.project_dir.name}_es")
+                            # Если используются art_scenes, копируем их в _es проект при отсутствии
+                            src_arts = pm.project_dir / "art_scenes"
+                            dst_arts = target_pm.project_dir / "art_scenes"
+                            if src_arts.exists() and not any(dst_arts.glob("*.*")):
+                                import shutil
+                                dst_arts.mkdir(parents=True, exist_ok=True)
+                                for f_art in src_arts.iterdir():
+                                    if f_art.is_file():
+                                        shutil.copy2(f_art, dst_arts / f_art.name)
+
+                        base_f = l_idx / len(langs_to_run)
+                        span_f = 1.0 / len(langs_to_run)
+                        runner = SleepLoreAutopilotRunner(target_pm, model_name=model_name)
+                        res = runner.run(
+                            subject=ap_subject.strip(),
+                            num_chapters=ap_num_chapters,
+                            visual_mode=ap_vis_mode,
+                            slide_dur_sec=float(ap_slide_dur),
+                            voice_id=ap_voice_id,
+                            vs_speed=ap_vs_speed,
+                            vs_steps=ap_vs_steps,
+                            vs_denoise=False,
+                            ambient_preset=ap_amb_preset,
+                            ambient_vol_pct=ap_amb_vol,
+                            use_bw_film=ap_bw_film,
+                            use_bfme2_frame=ap_bfme2_frame,
+                            use_sparks_overlay=ap_sparks,
+                            generate_shorts=ap_gen_shorts,
+                            resume_existing=ap_resume,
+                            lang=cur_lang,
+                            progress_callback=lambda p, m, b=base_f, s=span_f: (ap_prog.progress(b + s * p), ap_stat.text(m)),
+                        )
+                        all_results.append(res)
+                    st.session_state["ap_last_result"] = all_results[-1]
+                    st.session_state["ap_all_results"] = all_results
                     st.success("🎉 Автопилот успешно завершил создание видео, обложки и SEO!")
                     st.rerun()
                 except Exception as e:
                     st.error(f"Ошибка автопилота: {e}")
 
-        ap_res = st.session_state.get("ap_last_result")
-        if ap_res:
+        ap_results_list = st.session_state.get("ap_all_results") or (
+            [st.session_state["ap_last_result"]] if st.session_state.get("ap_last_result") else []
+        )
+        for res_idx, ap_res in enumerate(ap_results_list):
             st.divider()
-            st.markdown("### ✅ Результаты последнего запуска автопилота")
+            lang_badge = (ap_res.get("lang") or "ru").upper()
+            st.markdown(f"### ✅ Результаты запуска автопилота ({lang_badge})")
             if ap_res.get("cover_path") and Path(ap_res["cover_path"]).exists():
-                st.image(ap_res["cover_path"], caption="Готовая обложка (1280×720)", width=480)
+                st.image(ap_res["cover_path"], caption=f"Готовая обложка ({lang_badge}, 1280×720)", width=480)
             if ap_res.get("video_path") and Path(ap_res["video_path"]).exists():
                 st.video(ap_res["video_path"])
             if ap_res.get("shorts_path") and Path(ap_res["shorts_path"]).exists():
-                st.markdown("#### 📱 Готовый Shorts-тизер")
+                st.markdown(f"#### 📱 Готовый Shorts-тизер ({lang_badge})")
                 st.video(ap_res["shorts_path"])
             seo_res = ap_res.get("seo") or {}
             if seo_res:
-                st.text_input("YouTube Заголовок:", value=seo_res.get("title", ""), key="ap_seo_t")
-                st.text_area("YouTube Описание:", value=seo_res.get("description", ""), height=160, key="ap_seo_d")
-                st.text_input("YouTube Теги:", value=seo_res.get("tags", ""), key="ap_seo_tags")
+                st.text_input(f"YouTube Заголовок ({lang_badge}):", value=seo_res.get("title", ""), key=f"ap_seo_t_{res_idx}")
+                st.text_area(f"YouTube Описание ({lang_badge}):", value=seo_res.get("description", ""), height=160, key=f"ap_seo_d_{res_idx}")
+                st.text_input(f"YouTube Теги ({lang_badge}):", value=seo_res.get("tags", ""), key=f"ap_seo_tags_{res_idx}")
 
     # =========================================================================
     # ВКЛАДКА 1: СЦЕНАРИЙ ЭПОСА

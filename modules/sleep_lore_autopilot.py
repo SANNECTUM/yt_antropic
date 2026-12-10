@@ -57,9 +57,10 @@ class SleepLoreAutopilotRunner:
         subject: str,
         num_chapters: int,
         resume_existing: bool,
+        lang: str,
         cb: Optional[Callable[[float, str], None]],
     ) -> List[Dict[str, Any]]:
-        self._emit(cb, 0.03, "📜 Шаг 1/6: Составляю план глав...")
+        self._emit(cb, 0.03, f"📜 Шаг 1/6 ({lang.upper()}): Составляю план глав...")
         outline_file = self.pm.project_dir / "lore_outline.json"
         outline: List[Dict[str, Any]] = []
         if resume_existing and outline_file.exists():
@@ -71,7 +72,7 @@ class SleepLoreAutopilotRunner:
                 outline = []
 
         if not outline:
-            outline = self.lore_gen.generate_outline(subject, num_chapters=num_chapters)
+            outline = self.lore_gen.generate_outline(subject, num_chapters=num_chapters, lang=lang)
             outline_file.write_text(json.dumps(outline, ensure_ascii=False, indent=2), encoding="utf-8")
 
         total = max(1, len(outline))
@@ -81,23 +82,25 @@ class SleepLoreAutopilotRunner:
         for idx, ch in enumerate(outline):
             ch_num = int(ch.get("chapter_number", idx + 1))
             ch_file = self.pm.chapters_dir / f"chapter_{ch_num:02d}.txt"
-            self._emit(cb, 0.05 + 0.17 * (idx / total), f"✍️ Шаг 1/6: Глава {idx + 1}/{total} — {ch.get('title', '')}...")
+            self._emit(cb, 0.05 + 0.17 * (idx / total), f"✍️ Шаг 1/6 ({lang.upper()}): Глава {idx + 1}/{total} — {ch.get('title', '')}...")
 
             text = ""
             if resume_existing and ch_file.exists():
                 text = ch_file.read_text(encoding="utf-8", errors="ignore").strip()
 
             if not text:
-                text = self.lore_gen.generate_chapter(
+                text = self.lore_gen.generate_chapter_content(
                     subject=subject,
                     chapter_info=ch,
-                    total_chapters=total,
+                    full_outline=outline,
                     previous_chapter_summary=prev_tail,
+                    lang=lang,
                 )
                 ch_file.write_text(text, encoding="utf-8")
 
             prev_tail = text[-1200:]
-            full_parts.append(f"## Глава {ch_num}. {ch.get('title', '')}\n\n{text}")
+            ch_prefix = "Capítulo" if lang == "es" else "Глава"
+            full_parts.append(f"## {ch_prefix} {ch_num}. {ch.get('title', '')}\n\n{text}")
 
         self.pm.save_script("\n\n".join(full_parts))
         return outline
@@ -111,9 +114,10 @@ class SleepLoreAutopilotRunner:
         ambient_preset: str,
         ambient_vol_pct: int,
         resume_existing: bool,
+        lang: str,
         cb: Optional[Callable[[float, str], None]],
     ) -> Path:
-        self._emit(cb, 0.24, "🎙️ Шаг 2/6: Проверка движка озвучки (VoiceStudio)...")
+        self._emit(cb, 0.24, f"🎙️ Шаг 2/6 ({lang.upper()}): Проверка движка озвучки (VoiceStudio)...")
         ch_files = sorted(self.pm.chapters_dir.glob("chapter_*.txt"))
         if not ch_files:
             raise ValueError("Нет текстовых глав для озвучки.")
@@ -123,7 +127,8 @@ class SleepLoreAutopilotRunner:
 
         vs_client = VoiceStudioClient()
         use_vs = vs_client.is_running()
-        edge_tts = None if use_vs else TTSSynthesizer(voice="ru-RU-DmitryNeural", rate="-5%")
+        edge_voice = "es-ES-AlvaroNeural" if lang == "es" else "ru-RU-DmitryNeural"
+        edge_tts = None if use_vs else TTSSynthesizer(voice=edge_voice, rate="-5%")
 
         chapter_mp3s: List[Path] = []
         total = len(ch_files)
@@ -142,14 +147,14 @@ class SleepLoreAutopilotRunner:
 
             def _tts_cb(curr: int, tot: int, preview: str, b=base_pct, s=span_pct, i=idx):
                 frac = curr / max(1, tot)
-                self._emit(cb, b + s * frac, f"🎙️ Шаг 2/6 [Глава {i + 1}/{total}]: {preview[:60]}")
+                self._emit(cb, b + s * frac, f"🎙️ Шаг 2/6 ({lang.upper()}) [Глава {i + 1}/{total}]: {preview[:60]}")
 
             if use_vs:
                 vs_client.synthesize_to_file(
                     text=raw_txt,
                     output_path=ch_mp3,
                     voice_sample_name=voice_id,
-                    language="ru",
+                    language=lang,
                     speed=vs_speed,
                     num_step=vs_steps,
                     denoise=vs_denoise,
@@ -305,18 +310,19 @@ class SleepLoreAutopilotRunner:
         subject: str,
         outline: List[Dict[str, Any]],
         visual_mode: str,
+        lang: str,
         cb: Optional[Callable[[float, str], None]],
     ) -> Dict[str, Any]:
-        self._emit(cb, 0.88, "🎨 Шаг 4/6: Генерация YouTube SEO и обложки...")
+        self._emit(cb, 0.88, f"🎨 Шаг 4/6 ({lang.upper()}): Генерация YouTube SEO и обложки...")
         ctx = self._collect_context(subject, outline)
-        concepts = self.lore_gen.suggest_cover_concepts(ctx)
+        concepts = self.lore_gen.suggest_cover_concepts(ctx, lang=lang)
         (self.pm.project_dir / "cover_concepts.json").write_text(
             json.dumps(concepts, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
 
         timings = self._compute_chapter_timings(outline)
-        seo = self.lore_gen.generate_youtube_seo(ctx, chapter_timings=timings or None)
+        seo = self.lore_gen.generate_youtube_seo(ctx, chapter_timings=timings or None, lang=lang)
         (self.pm.project_dir / "youtube_seo.json").write_text(
             json.dumps(seo, ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -335,11 +341,14 @@ class SleepLoreAutopilotRunner:
                 files = ulib.get_category_files(cat)
                 if files:
                     s2 = concepts.get("style2", {})
+                    def_badge = "ARCHIVO SECRETO" if lang == "es" else "СЕКРЕТНЫЙ АРХИВ"
+                    def_h1 = "HISTORIA OCULTA" if lang == "es" else "ТАЙНАЯ ИСТОРИЯ"
+                    def_h2 = "DE LA URSS" if lang == "es" else "СССР"
                     create_ussr_doc_thumb(
                         bg_img_path=str(files[0]),
                         output_image_path=str(cover_out),
-                        top_badge=concepts.get("style3", {}).get("top_text", "СЕКРЕТНЫЙ АРХИВ"),
-                        main_headline=f"{s2.get('line1', 'ТАЙНАЯ ИСТОРИЯ')} {s2.get('line2', 'СССР')}".strip(),
+                        top_badge=concepts.get("style3", {}).get("top_text", def_badge),
+                        main_headline=f"{s2.get('line1', def_h1)} {s2.get('line2', def_h2)}".strip(),
                     )
                     cover_created = True
                     break
@@ -359,16 +368,16 @@ class SleepLoreAutopilotRunner:
                     left_img_path=str(pool[0]),
                     right_img_path=str(pool[1]),
                     output_image_path=str(cover_out),
-                    top_word=s1.get("top", "ЛОР"),
-                    mid_word=s1.get("mid", "для"),
-                    bot_word=s1.get("bot", "СНА"),
+                    top_word=s1.get("top", "LORE" if lang == "es" else "ЛОР"),
+                    mid_word=s1.get("mid", "para" if lang == "es" else "для"),
+                    bot_word=s1.get("bot", "DORMIR" if lang == "es" else "СНА"),
                 )
                 cover_created = True
             elif len(pool) == 1:
                 create_sleep_lore_thumb_3_hero(
                     bg_img_path=str(pool[0]),
                     output_image_path=str(cover_out),
-                    top_text=concepts.get("style3", {}).get("top_text", "ИСТОРИЯ НА НОЧЬ"),
+                    top_text=concepts.get("style3", {}).get("top_text", "HISTORIA NOCTURNA" if lang == "es" else "ИСТОРИЯ НА НОЧЬ"),
                 )
                 cover_created = True
 
@@ -385,9 +394,10 @@ class SleepLoreAutopilotRunner:
         visual_mode: str,
         voice_id: str,
         ambient_preset: str,
+        lang: str,
         cb: Optional[Callable[[float, str], None]],
     ) -> Optional[str]:
-        self._emit(cb, 0.92, "📱 Шаг 5/6: Создание Shorts-тизера...")
+        self._emit(cb, 0.92, f"📱 Шаг 5/6 ({lang.upper()}): Создание Shorts-тизера...")
         clips_map = {
             "clips_lotr": config.BASE_DIR / "clips_library" / "lotr",
             "clips_hp": config.BASE_DIR / "clips_library" / "harry_potter",
@@ -408,7 +418,7 @@ class SleepLoreAutopilotRunner:
                 return None
 
         ctx = self._collect_context(subject, outline)
-        s_data = self.lore_gen.generate_shorts_teaser(ctx)
+        s_data = self.lore_gen.generate_shorts_teaser(ctx, lang=lang)
         (self.pm.project_dir / "shorts_teaser.json").write_text(
             json.dumps(s_data, ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -426,14 +436,15 @@ class SleepLoreAutopilotRunner:
                 sh_text,
                 sh_voice_wav,
                 voice_sample_name=voice_id,
-                language="ru",
+                language=lang,
                 speed=0.98,
                 num_step=16,
                 denoise=False,
                 resume_cache=False,
             )
         else:
-            TTSSynthesizer(voice="ru-RU-DmitryNeural", rate="-5%").synthesize_to_file(sh_text, sh_voice_wav)
+            edge_voice = "es-ES-AlvaroNeural" if lang == "es" else "ru-RU-DmitryNeural"
+            TTSSynthesizer(voice=edge_voice, rate="-5%").synthesize_to_file(sh_text, sh_voice_wav)
 
         final_sh_audio = sh_voice_wav
         if ambient_preset and ambient_preset != "none":
@@ -445,12 +456,14 @@ class SleepLoreAutopilotRunner:
                 final_sh_audio = sh_master
 
         sh_out_mp4 = self.pm.project_dir / "sleep_lore_shorts.mp4"
+        def_top = "¿NO PUEDES DORMIR?" if lang == "es" else "НЕ МОЖЕШЬ УСНУТЬ?"
+        def_bot = "HISTORIA COMPLETA EN EL CANAL ↓" if lang == "es" else "ПОЛНАЯ ИСТОРИЯ НА КАНАЛЕ ↓"
         self.editor.assemble_sleep_shorts(
             clips_dir=sh_clips_dir,
             audio_path=final_sh_audio,
             output_path=sh_out_mp4,
-            top_caption=s_data.get("top_caption", "НЕ МОЖЕШЬ УСНУТЬ?"),
-            bottom_cta=s_data.get("bottom_cta", "ПОЛНАЯ ИСТОРИЯ НА КАНАЛЕ ↓"),
+            top_caption=s_data.get("top_caption", def_top),
+            bottom_cta=s_data.get("bottom_cta", def_bot),
             script_text=sh_text,
             progress_callback=lambda p, m: self._emit(cb, 0.94 + 0.05 * p, f"📱 Шаг 5/6: {m}"),
         )
@@ -473,10 +486,11 @@ class SleepLoreAutopilotRunner:
         use_sparks_overlay: bool = True,
         generate_shorts: bool = True,
         resume_existing: bool = True,
+        lang: str = "ru",
         progress_callback: Optional[Callable[[float, str], None]] = None,
     ) -> Dict[str, Any]:
-        """Запускает полный цикл создания видео Sleep Lore / СССР-документалки."""
-        outline = self._step_script(subject, num_chapters, resume_existing, progress_callback)
+        """Запускает полный цикл создания видео Sleep Lore / СССР-документалки (ru или es)."""
+        outline = self._step_script(subject, num_chapters, resume_existing, lang, progress_callback)
         final_audio = self._step_voice_and_ambient(
             voice_id=voice_id,
             vs_speed=vs_speed,
@@ -485,6 +499,7 @@ class SleepLoreAutopilotRunner:
             ambient_preset=ambient_preset,
             ambient_vol_pct=ambient_vol_pct,
             resume_existing=resume_existing,
+            lang=lang,
             cb=progress_callback,
         )
         video_path = self._step_montage(
@@ -496,13 +511,14 @@ class SleepLoreAutopilotRunner:
             use_sparks_overlay=use_sparks_overlay,
             cb=progress_callback,
         )
-        pack = self._step_cover_and_seo(subject, outline, visual_mode, progress_callback)
+        pack = self._step_cover_and_seo(subject, outline, visual_mode, lang, progress_callback)
         shorts_path = None
         if generate_shorts:
-            shorts_path = self._step_shorts(subject, outline, visual_mode, voice_id, ambient_preset, progress_callback)
+            shorts_path = self._step_shorts(subject, outline, visual_mode, voice_id, ambient_preset, lang, progress_callback)
 
-        self._emit(progress_callback, 1.0, "✅ Автопилот завершил все этапы!")
+        self._emit(progress_callback, 1.0, f"✅ Автопилот ({lang.upper()}) завершил все этапы!")
         return {
+            "lang": lang,
             "video_path": str(video_path),
             "audio_path": str(final_audio),
             "cover_path": pack.get("cover_path"),

@@ -262,23 +262,28 @@ class LoreScriptGenerator:
     def __init__(self, gemini_client: Optional[GeminiClient] = None):
         self.client = gemini_client or GeminiClient()
 
-    def generate_outline(self, subject: str, num_chapters: int = 8) -> List[Dict[str, str]]:
+    def generate_outline(self, subject: str, num_chapters: int = 8, lang: str = "ru") -> List[Dict[str, str]]:
         """
         Генерирует подробный план глав для 1.5-2 часового эпоса.
         Каждая глава имеет название и тезисы событий.
         """
+        lang_rule = (
+            "\nЯЗЫК ОТВЕТА: Пиши ВСЕ поля `title` и `summary` СТРОГО НА ИСПАНСКОМ ЯЗЫКЕ (español natural y literario)."
+            if lang == "es"
+            else ""
+        )
         prompt = f"""Составь подробный план для длинного усыпляющего аудио-эпоса (Sleep Lore) на тему:
 «{subject}».
 
 Необходимо разбить повествование ровно на {num_chapters} последовательных глав.
-Каждая глава должна раскрывать конкретную эпоху или ключевой поворот сюжета.
+Каждая глава должна раскрывать конкретную эпоху или ключевой поворот сюжета.{lang_rule}
 
 Верни ответ СТРОГО в формате валидного JSON (список объектов):
 [
   {{
     "chapter_number": 1,
-    "title": "Название первой главы",
-    "summary": "Краткое описание ключевых событий и атмосферы главы (2-3 предложения)"
+    "title": "{'Título del primer capítulo' if lang == 'es' else 'Название первой главы'}",
+    "summary": "{'Breve descripción de los eventos y la atmósfera (2-3 frases)' if lang == 'es' else 'Краткое описание ключевых событий и атмосферы главы (2-3 предложения)'}"
   }},
   ...
 ]
@@ -296,7 +301,7 @@ class LoreScriptGenerator:
         except Exception:
             # Резервный парсинг, если модель вернула текст со списками
             chapters = []
-            matches = re.findall(r'(?:Глава|Chapter)\s*(\d+)[:\.]?\s*([^\n]+)\n([^ChapterГлава\n]+(?:\n(?![ChapterГлава]).+)*)', raw_response, re.IGNORECASE)
+            matches = re.findall(r'(?:Глава|Chapter|Capítulo)\s*(\d+)[:\.]?\s*([^\n]+)\n([^ChapterГлаваCapítulo\n]+(?:\n(?![ChapterГлаваCapítulo]).+)*)', raw_response, re.IGNORECASE)
             for m in matches:
                 chapters.append({
                     "chapter_number": int(m[0]),
@@ -308,8 +313,8 @@ class LoreScriptGenerator:
                 for i in range(1, num_chapters + 1):
                     chapters.append({
                         "chapter_number": i,
-                        "title": f"Часть {i}: Древние сказания",
-                        "summary": "Развитие мифологических хроник и событий эпохи."
+                        "title": f"Parte {i}: Crónicas antiguas" if lang == "es" else f"Часть {i}: Древние сказания",
+                        "summary": "Desarrollo de los acontecimientos y la atmósfera de la época." if lang == "es" else "Развитие мифологических хроник и событий эпохи."
                     })
             return chapters
 
@@ -322,6 +327,7 @@ class LoreScriptGenerator:
         target_words: int = 1800,
         wiki_lore_context: str = "",
         human_polish: bool = True,
+        lang: str = "ru",
     ) -> str:
         """
         Генерирует полный живой текст главы (~1500-2500 слов) с опорой на реальный лор
@@ -373,6 +379,12 @@ class LoreScriptGenerator:
 {outline_preview}
 """
 
+        lang_footer = (
+            "Пиши главу ЦЕЛИКОМ на живом, красивом, грамотном ИСПАНСКОМ языке (español natural y literario, числительные прописью, адаптируй призыв к подписке и вопрос «Cuéntanos en los comentarios desde dónde nos escuchas y qué hora es allí» на естественный испанский):"
+            if lang == "es"
+            else "Пиши главу целиком на живом, красивом русском языке:"
+        )
+
         prompt = f"""Ты пишешь Главу #{ch_num}: «{ch_title}» из длинного аудио-рассказа по теме:
 «{subject}».
 
@@ -386,21 +398,26 @@ class LoreScriptGenerator:
 4. Финал главы: оставь лёгкий мостик-интригу или тихий неожиданный вопрос, чтобы слушателю хотелось узнать, что было дальше.
 5. ТОЛЬКО прямой текст рассказчика. Без пометок режиссера, без заголовков в тексте, без кавычек и спецсимволов.
 
-Пиши главу целиком на живом, красивом русском языке:"""
+{lang_footer}"""
 
         text = self.client.generate(prompt=prompt, system_prompt=self.SYSTEM_PROMPT, temperature=0.78)
-        text = re.sub(r'^(Глава|Часть)\s*\d+[^:\n]*[:\.\-]\s*[^\n]*\n+', '', text.strip(), flags=re.IGNORECASE).strip()
+        text = re.sub(r'^(Глава|Часть|Capítulo|Parte)\s*\d+[^:\n]*[:\.\-]\s*[^\n]*\n+', '', text.strip(), flags=re.IGNORECASE).strip()
 
         if human_polish and len(text.split()) > 250:
-            text = self.polish_chapter_human_style(text)
+            text = self.polish_chapter_human_style(text, lang=lang)
 
         return text
 
-    def polish_chapter_human_style(self, draft_text: str) -> str:
+    def polish_chapter_human_style(self, draft_text: str, lang: str = "ru") -> str:
         """
         Второй проход «Живой редактор»: убирает нейросетевые штампы, повторы и пафос,
         сохраняя спокойный ночной тон и весь объём фактов.
         """
+        lang_keep = (
+            "\n6. ЯЗЫК: Оставь текст СТРОГО НА ИСПАНСКОМ ЯЗЫКЕ (español natural y literario), НЕ переводи на русский."
+            if lang == "es"
+            else ""
+        )
         editor_prompt = f"""Отредактируй этот черновик главы для ночной аудиоистории так, чтобы он звучал как речь живого талантливого автора, а не текст нейросети.
 
 ЧТО НУЖНО СДЕЛАТЬ:
@@ -408,13 +425,13 @@ class LoreScriptGenerator:
 2. Сделай ритм живым: разбей слишком тяжёлые, одинаковые по длине предложения, добавь естественные связки рассказчика и живые акценты.
 3. НЕ сокращай факты, имена и объём истории — сохрани всю глубину и детализацию текста.
 4. ОБЯЗАТЕЛЬНО СОХРАНИ СТРУКТУРУ УДЕРЖАНИЯ И ВОВЛЕЧЕНИЯ: если в начале главы есть хук-вопрос, мягкий призыв подписаться («подпишитесь, я продолжаю это делать»), вопрос зрителям («откуда вы слушаете и который у вас час»), блок «обещаний», а также раскрытие интересного факта-«сахарка» и финальный вопрос-крючок в конце — НИ В КОЕМ СЛУЧАЕ не удаляй и не сглаживай их (а если вступление начинается с абстрактной воды, перепиши первую фразу в конкретный вопрос-хук по теме главы).
-5. Оставь ТОЛЬКО чистый текст для озвучки (без комментариев редактора, заголовков, звёздочек и кавычек).
+5. Оставь ТОЛЬКО чистый текст для озвучки (без комментариев редактора, заголовков, звёздочек и кавычек).{lang_keep}
 
 Черновик:
 {draft_text}"""
         try:
             polished = self.client.generate(prompt=editor_prompt, system_prompt=self.SYSTEM_PROMPT, temperature=0.65)
-            polished = re.sub(r'^(Глава|Часть)\s*\d+[^:\n]*[:\.\-]\s*[^\n]*\n+', '', polished.strip(), flags=re.IGNORECASE).strip()
+            polished = re.sub(r'^(Глава|Часть|Capítulo|Parte)\s*\d+[^:\n]*[:\.\-]\s*[^\n]*\n+', '', polished.strip(), flags=re.IGNORECASE).strip()
             # Принимаем правку, только если редактор не обрезал текст
             if len(polished.split()) >= max(200, int(len(draft_text.split()) * 0.72)):
                 return polished
@@ -422,22 +439,27 @@ class LoreScriptGenerator:
             pass
         return draft_text
 
-    def suggest_cover_concepts(self, outline_or_script_summary: str) -> Dict[str, Any]:
+    def suggest_cover_concepts(self, outline_or_script_summary: str, lang: str = "ru") -> Dict[str, Any]:
         """
         Анализирует смысл и сюжет ролика (план глав или сценарий) и подбирает:
         - Заголовок YouTube для высокой кликабельности
         - Подписи на обложку для всех 3 стилей строго по смыслу видео
         - 4 точных англоязычных поисковых запроса для поиска крутых портретов персонажей / артов.
         """
+        lang_hint = (
+            "На ИСПАНСКОМ ЯЗЫКЕ (español): youtube_title, style1, style2, style3! Например style1: LORE / para / DORMIR; style2: HISTORIA COMPLETA / ...; style3: 2 HORAS."
+            if lang == "es"
+            else "На русском языке: youtube_title, style1, style2, style3."
+        )
         prompt = f"""Проанализируй содержание этого видеоролика формата 'Истории на ночь (Sleep Lore)':
 {outline_or_script_summary[:3000]}
 
-Подбери идеальную упаковку для обложки YouTube в стиле топовых каналов по фэнтези и мифологии (Властелин Колец, Гарри Поттер, Ведьмак и др.):
-1. youtube_title: цепляющее название видео на русском (например: "Засыпай Под Полную Историю ПЕРВОЙ ЭПОХИ Из Властелина Колец").
-2. style1: 3 коротких слова для центра золотой обложки (по умолчанию "ЛОР / для / СНА" ИЛИ по теме, например "ПЕРВАЯ / ЭПОХА / АРДЫ", "ТАЙНЫ / СРЕДИЗЕМЬЯ / СНА").
-3. style2: 2 строки для нижней части коллажа из 4 персонажей (например line1="ПОЛНАЯ ИСТОРИЯ", line2="ПЕРВОЙ ЭПОХИ" или "СИЛЬМАРИЛЛИОНА").
-4. style3: 1 мощный короткий заголовок наверх (например "2 ЧАСА" или "ПЕРВАЯ ЭПОХА").
-5. image_queries: ровно 4 конкретных запроса на английском языке для поиска эпичных портретов главных персонажей или сцен именно из ЭТОЙ истории (чтобы лица были крупно, драматично, в стиле кино/фэнтези-арта, например: "Morgoth Melkor dark lord fantasy portrait art", "Rings of Power Sauron Annatar close up portrait", "Rings of Power Galadriel close up portrait", "Elrond Rings of Power portrait").
+Подбери идеальную упаковку для обложки YouTube в стиле топовых каналов по фэнтези и мифологии ({lang_hint}):
+1. youtube_title: цепляющее название видео.
+2. style1: 3 коротких слова для центра золотой обложки.
+3. style2: 2 строки для нижней части коллажа из 4 персонажей (line1, line2).
+4. style3: 1 мощный короткий заголовок наверх.
+5. image_queries: ровно 4 конкретных запроса на английском языке для поиска эпичных портретов главных персонажей или сцен именно из ЭТОЙ истории.
 
 Верни СТРОГО валидный JSON без пояснений:
 {{
@@ -477,7 +499,8 @@ class LoreScriptGenerator:
     def generate_youtube_seo(
         self,
         outline_or_script: str,
-        chapter_timings: Optional[List[Dict[str, str]]] = None
+        chapter_timings: Optional[List[Dict[str, str]]] = None,
+        lang: str = "ru",
     ) -> Dict[str, str]:
         """
         Генерирует полное SEO-описание для YouTube (с таймкодами глав и хэштегами)
@@ -488,19 +511,31 @@ class LoreScriptGenerator:
             lines = [f"{c['time']} — {c['title']}" for c in chapter_timings]
             timings_block = "\nТаймкоды глав (используй их ДОСЛОВНО в блоке таймкодов):\n" + "\n".join(lines)
 
-        prompt = f"""Проанализируй сценарий / план глав длинного усыпляющего видеоролика (формат Sleep Lore — «Засыпай под историю»):
-
-{outline_or_script[:5000]}
-{timings_block}
-
-Составь идеальное SEO-оформление для публикации на YouTube:
-1. title: цепляющий заголовок на русском языке (до 95 символов, например: «Засыпай под полную историю...»).
+        seo_lang_rules = (
+            """1. title: цепляющий заголовок НА ИСПАНСКОМ ЯЗЫКЕ (до 95 символов, например: «Duerme con la historia completa...»).
+2. description: атмосферное, грамотное описание для YouTube НА ИСПАНСКОМ ЯЗЫКЕ:
+   - 2–3 тёплых предложения о чём эта история и для кого она (para dormir profundamente, relajarse o estudiar);
+   - краткий абзац о главных событиях и персонажах;
+   - если переданы таймкоды глав — вставь их списком под заголовком «⏳ Capítulos y marcas de tiempo:»;
+   - в конце добавь 4–6 релевантных хэштегов на испанском (#loreparadormir #historiasparadormir #audiolibro).
+3. tags: строка поисковых тегов через запятую НА ИСПАНСКОМ ЯЗЫКЕ (без #, длиной 350–470 символов)."""
+            if lang == "es"
+            else """1. title: цепляющий заголовок на русском языке (до 95 символов, например: «Засыпай под полную историю...»).
 2. description: атмосферное, грамотное описание для YouTube на русском языке:
    - 2–3 тёплых предложения о чём эта история и для кого она (для крепкого сна, отдыха, фона под работу или учёбу);
    - краткий абзац о главных событиях и персонажах именно из этого сценария (без спойлеров-кликбейта);
    - если переданы таймкоды глав — вставь их списком под заголовком «⏳ Главы и таймкоды:»;
    - в конце добавь 4–6 релевантных хэштегов (например: #лордлясна #властелинколец #гаррипоттер #историянаночь #аудиокнига).
-3. tags: строка поисковых тегов через запятую (строго на русском и 2–3 популярных на английском, БЕЗ символа #, суммарной длиной 350–470 символов — чтобы поместилось в лимит YouTube Studio 500 символов).
+3. tags: строка поисковых тегов через запятую (строго на русском и 2–3 популярных на английском, БЕЗ символа #, суммарной длиной 350–470 символов — чтобы поместилось в лимит YouTube Studio 500 символов)."""
+        )
+
+        prompt = f"""Проанализируй сценарий / план глав длинного усыпляющего видеоролика (формат Sleep Lore):
+
+{outline_or_script[:5000]}
+{timings_block}
+
+Составь идеальное SEO-оформление для публикации на YouTube:
+{seo_lang_rules}
 
 Верни СТРОГО валидный JSON без пояснений:
 {{
@@ -574,20 +609,26 @@ class LoreScriptGenerator:
             "hero2_prompt": "Epic cinematic close-up fantasy portrait of a dark armored sorcerer with glowing amber eyes, dramatic firelight shadows, dark moody background, photorealistic movie still, no text",
         }
 
-    def generate_shorts_teaser(self, outline_or_script: str) -> Dict[str, str]:
+    def generate_shorts_teaser(self, outline_or_script: str, lang: str = "ru") -> Dict[str, str]:
         """
         Генерирует короткий (25-35 сек, ~60-85 слов) усыпляющий Shorts-тизер
         для привлечения зрителей с бессонницей на полное 1.5-2-часовое видео.
         """
+        lang_shorts_rule = (
+            "ЯЗЫК: Пиши ВСЕ поля (shorts_title, top_caption, bottom_cta, script_text) СТРОГО НА ИСПАНСКОМ ЯЗЫКЕ (español natural). Например: top_caption='¿NO PUEDES DORMIR?', bottom_cta='HISTORIA COMPLETA EN EL CANAL ↓'."
+            if lang == "es"
+            else "ЯЗЫК: Пиши на русском языке."
+        )
         prompt = f"""Напиши текст для вертикального YouTube Shorts (длительность 25–35 секунд, строго 65–90 слов) по мотивам КОНКРЕТНОГО длинного выпуска ниже:
 
 {outline_or_script[:4500]}
 
+{lang_shorts_rule}
 ЦЕЛЬ SHORTS — заманить людей с бессонницей на полное длинное видео, ОБЯЗАТЕЛЬНО назвав тему, персонажей и ключевую завязку именно этой истории (никаких общих шаблонных фраз без конкретики!).
 СТРУКТУРА ТЕКСТА ДИКТОРА (script_text):
-1. Первые 3 секунды (крюк с темой): «Не можешь уснуть посреди ночи? Послушай эту усыпляющую историю о том, как [конкретный герой/событие из текста выше]...»
-2. Середина (15–20 сек): 2–3 яркие, конкретные детали, имена, локации или тайны именно из ЭТОГО сценария (чтобы зритель сразу понял, о чём выпуск).
-3. Финал (призыв): тёплое обещание и приглашение — «Полный выпуск уже ждёт тебя на канале. Включай перед сном — эта история успокоит мысли, и ты спокойно уснёшь. Ссылка прямо здесь.»
+1. Первые 3 секунды (крюк с темой): «Не можешь уснуть посреди ночи? Послушай эту усыпляющую историю о том, как [конкретный герой/событие]...» (или на испанском: «¿No puedes dormir esta noche? Escucha esta historia relajante sobre...»).
+2. Середина (15–20 сек): 2–3 яркие, конкретные детали, имена, локации или тайны именно из ЭТОГО сценария.
+3. Финал (призыв): тёплое обещание и приглашение смотреть полный выпуск на канале.
 
 ТРЕБОВАНИЯ:
 - ОБЯЗАТЕЛЬНО упомяни конкретных героев / мир / события из сценария.
@@ -595,8 +636,8 @@ class LoreScriptGenerator:
 - Верни СТРОГО валидный JSON:
 {{
   "shorts_title": "короткое цепляющее название Shorts с темой ролика (до 65 символов, с #shorts)",
-  "top_caption": "2-4 слова наверх видео ПО ТЕМЕ (например: ТАЙНА ГОНДОЛИНА / НОЧЬ В ХОГВАРТСЕ)",
-  "bottom_cta": "призыв вниз видео (например: ПОЛНАЯ ИСТОРИЯ НА КАНАЛЕ ↓)",
+  "top_caption": "2-4 слова наверх видео ПО ТЕМЕ",
+  "bottom_cta": "призыв вниз видео",
   "script_text": "чистый текст диктора на 65-90 слов с конкретикой из сценария..."
 }}"""
 
