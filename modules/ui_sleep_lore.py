@@ -444,6 +444,63 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         # БЛОК В: АРТЫ С WIKI / FANDOM (0% CONTENT ID, БЕЗ ТРАТЫ ТОКЕНОВ)
         # -----------------------------------------------------------------
         st.divider()
+        # -----------------------------------------------------------------
+        st.divider()
+        with st.expander("📷 Пакетный сбор архивных фото СССР / ВОВ по сценарию (50–80 шт. в 1 клик)", expanded=False):
+            st.caption("ИИ проанализирует текущий сценарий, составит 20–30 поисковых запросов и автоматически скачает реальные архивные фото в `art_scenes/` для 50-минутного слайд-шоу.")
+            ussr_target_cnt = st.slider("Сколько фото скачать:", min_value=20, max_value=90, value=60, step=10, key="ussr_batch_cnt")
+            if st.button("📥 Скачать пачку архивных фото по сценарию", type="primary", use_container_width=True, key="btn_fetch_ussr_archive"):
+                ctx_u = ""
+                out_p = pm.project_dir / "lore_outline.json"
+                if out_p.exists():
+                    ctx_u = out_p.read_text(encoding="utf-8")
+                if not ctx_u.strip():
+                    ctx_u = pm.load_script()
+                if not ctx_u.strip():
+                    st.warning("Сначала составьте план или сценарий во вкладке 1.")
+                else:
+                    art_scenes_dir_u = pm.project_dir / "art_scenes"
+                    art_scenes_dir_u.mkdir(parents=True, exist_ok=True)
+                    u_prog = st.progress(0.0)
+                    u_stat = st.empty()
+                    try:
+                        import importlib
+                        import modules.lore_script_generator
+                        import modules.web_image_search
+                        from PIL import Image
+                        importlib.reload(modules.lore_script_generator)
+                        n_queries = max(8, ussr_target_cnt // 3)
+                        u_stat.text("Подбор архивных запросов через Gemini...")
+                        queries = modules.lore_script_generator.LoreScriptGenerator(GeminiClient(model_name=model_name)).suggest_ussr_archive_queries(ctx_u, count=n_queries)
+                        searcher = modules.web_image_search.WebImageSearcher()
+                        saved = 0
+                        for qi, q in enumerate(queries):
+                            if saved >= ussr_target_cnt:
+                                break
+                            u_prog.progress(min(1.0, (qi + 1) / max(1, len(queries))))
+                            u_stat.text(f"Поиск [{qi+1}/{len(queries)}]: {q} (скачано {saved})")
+                            hits = searcher.search(q, engine="all", limit=6)
+                            got_for_q = 0
+                            for hi, h in enumerate(hits):
+                                if saved >= ussr_target_cnt or got_for_q >= 3:
+                                    break
+                                dest = art_scenes_dir_u / f"ussr_{qi+1:02d}_{hi+1}.jpg"
+                                try:
+                                    searcher.download_image(h["image_url"], dest, thumb_url=h.get("thumb_url"))
+                                    with Image.open(dest) as im_chk:
+                                        if im_chk.width < 450 or im_chk.height < 300:
+                                            dest.unlink(missing_ok=True)
+                                            continue
+                                    saved += 1
+                                    got_for_q += 1
+                                except Exception:
+                                    dest.unlink(missing_ok=True)
+                        u_prog.progress(1.0)
+                        st.success(f"Готово! Скачано {saved} архивных фото в `art_scenes/`.")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Ошибка пакетного сбора: {e}")
+
         with st.expander("🖼️ Арты с Wiki / Fandom (0% Content ID, без генерации ИИ и траты токенов)", expanded=True):
             st.caption("Скачивает готовые иллюстрации из энциклопедий (lotr.fandom.com, shadowofwar.fandom.com, harrypotter.fandom.com) в папку `art_scenes/` проекта.")
             art_scenes_dir = pm.project_dir / "art_scenes"
@@ -1118,6 +1175,12 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             key="sleep_lore_bfme2_frame",
             help="Помещает арты или нарезанные сцены внутрь оригинальной зелёной рамки из игры BFME2 с вращающимся золотым Кольцом Всевластия внизу."
         )
+        use_bw_film = st.checkbox(
+            "🎞️ Чёрно-белый советский кинофильтр (единый документальный стиль СССР)",
+            value=False,
+            key="sleep_lore_bw_film",
+            help="Приводит все цветные и архивные фото к единому контрастному чёрно-белому стилю документального кино."
+        )
         sparks_file = Path("assets/overlays/stardust_loop.mp4")
         use_sparks_overlay = st.checkbox(
             "✨ Добавить лёгкие золотые искры поверх видео (Звёздная пыль)",
@@ -1161,6 +1224,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                                 slide_duration_sec=float(slide_dur_sec),
                                 bg_image_path=custom_bg_path,
                                 sparks_overlay_path=sparks_path_arg,
+                                bw_film_style=use_bw_film,
                                 progress_callback=montage_callback
                             )
                         else:
@@ -1198,6 +1262,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             create_sleep_lore_thumb_1_dual,
             create_sleep_lore_thumb_2_quad,
             create_sleep_lore_thumb_3_hero,
+            create_ussr_doc_thumb,
         )
 
         thumbs_out_dir = pm.project_dir / "thumbnails"
@@ -1615,7 +1680,8 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 [
                     "👑 Стиль 1: 2 Персонажа + «ЛОР для СНА» (Золотая антиква по центру)",
                     "🔥 Стиль 2: 4 Портрета с рваными швами + 2 строки заголовка",
-                    "🎬 Стиль 3: 1 Крупный кадр + Красный заголовок сверху («2 ЧАСА» / «100 ФАКТОВ»)"
+                    "🎬 Стиль 3: 1 Крупный кадр + Красный заголовок сверху («2 ЧАСА» / «100 ФАКТОВ»)",
+                    "🎖️ Стиль 4: СССР Документалка (Ч/Б фото + жёлто-белый заголовок + стрелка)"
                 ],
                 key="lore_thumb_style_radio"
             )
@@ -1677,7 +1743,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                     st.success("Обложка создана!")
                     st.rerun()
 
-            else:
+            elif thumb_style.startswith("🎬"):
                 path_h = st.selectbox("Главный кадр / персонаж:", cand_paths, index=0, format_func=lambda p: cand_label_map.get(p, p), key="lt3_hero_path")
                 st.image(path_h, width=360)
                 hero_txt = st.text_input("Крупный заголовок сверху:", value="2 ЧАСА", key="lt3_txt")
@@ -1686,6 +1752,26 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                     out_p = thumbs_out_dir / "cover_lore_style3_hero.jpg"
                     create_sleep_lore_thumb_3_hero(path_h, str(out_p), top_text=hero_txt)
                     st.success("Обложка создана!")
+                    st.rerun()
+
+            else:
+                path_u = st.selectbox("Архивное фото слева:", cand_paths, index=0, format_func=lambda p: cand_label_map.get(p, p), key="lt4_ussr_path")
+                st.image(path_u, width=360)
+                cu1, cu2 = st.columns(2)
+                with cu1:
+                    u_yel = st.text_area("Жёлтый текст (крюк/цитата):", value="«ОНИ НЕ ПРАВИЛЬНО\nУСЛЫШАЛИ ПРИКАЗ!»", height=90, key="lt4_yel")
+                with cu2:
+                    u_wht = st.text_area("Белый текст (интрига):", value="КАК ОДНА ОШИБКА\nСПАСЛА ФРОНТ?", height=90, key="lt4_wht")
+                cu3, cu4 = st.columns(2)
+                with cu3:
+                    u_ban = st.text_input("Красная плашка внизу (опционально):", value="", key="lt4_ban")
+                with cu4:
+                    u_arr = st.selectbox("Акцент на фото:", ["arrow", "circle", "none"], format_func=lambda x: {"arrow": "🔴 Красная стрелка", "circle": "⭕ Красный круг", "none": "Без стрелки"}[x], key="lt4_arr")
+
+                if st.button("✨ Сгенерировать обложку (Стиль 4 • СССР)", type="primary", use_container_width=True):
+                    out_p = thumbs_out_dir / "cover_ussr_doc_style4.jpg"
+                    create_ussr_doc_thumb(path_u, str(out_p), yellow_text=u_yel, white_text=u_wht, red_banner=u_ban, arrow_mode=u_arr)
+                    st.success("Обложка СССР создана!")
                     st.rerun()
 
         # Галерея готовых обложек проекта

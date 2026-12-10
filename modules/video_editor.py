@@ -423,6 +423,7 @@ class VideoEditor:
         slide_duration_sec: float = 16.0,
         bg_image_path: Optional[Path] = None,
         sparks_overlay_path: Optional[Path] = None,
+        bw_film_style: bool = False,
         progress_callback: Optional[Callable[[float, str], None]] = None
     ) -> Path:
         """
@@ -472,8 +473,9 @@ class VideoEditor:
         tw, th = (1680, 640) if is_video_bg else (1632, 918)
         ov_xy = "122:218" if is_video_bg else "(W-w)/2:(H-h)/2"
         sp_tag = f"_sp_{sparks_overlay_path.stem}" if has_sparks else ""
+        bw_tag = "_bw" if bw_film_style else ""
         bg_sig = hashlib.md5(
-            f"{bg_file.name if bg_file else 'nobg'}|{int(slide_duration_sec)}|{'bfme2' if is_video_bg else 'art_kb_v1'}{sp_tag}".encode()
+            f"{bg_file.name if bg_file else 'nobg'}|{int(slide_duration_sec)}|{'bfme2' if is_video_bg else 'art_kb_v1'}{sp_tag}{bw_tag}".encode()
         ).hexdigest()[:10]
         art_cache_dir = output_path.parent / "render" / f"art_clips_{bg_sig}"
         art_cache_dir.mkdir(parents=True, exist_ok=True)
@@ -514,10 +516,11 @@ class VideoEditor:
                     canvas.paste(fg_r, ((tw - fg_r.width) // 2, (th - fg_r.height) // 2))
                 canvas.save(prep_jpg, format="JPEG", quality=94)
 
+                bw_flt = ",hue=s=0,eq=contrast=1.08:brightness=0.01:gamma=1.05" if bw_film_style else ""
                 kb_filter = (
                     f"scale={int(tw * 1.5)}:{int(th * 1.5)},zoompan=z='min(zoom+0.00022,1.08)':"
                     f"d={frames_count}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={tw}x{th}:fps=24,"
-                    f"setsar=1,eq=contrast=1.04:brightness=0.02:gamma=1.06,vignette=PI/7"
+                    f"setsar=1,eq=contrast=1.04:brightness=0.02:gamma=1.06,vignette=PI/7{bw_flt}"
                 )
                 if bg_file:
                     if has_sparks:

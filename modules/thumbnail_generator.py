@@ -615,3 +615,91 @@ def create_sleep_lore_thumb_3_hero(
     os.makedirs(os.path.dirname(os.path.abspath(output_image_path)), exist_ok=True)
     comp.convert("RGB").save(output_image_path, "JPEG", quality=95)
     return output_image_path
+
+
+def create_ussr_doc_thumb(
+    image_path: str,
+    output_image_path: str,
+    yellow_text: str = "«ОНИ НЕ ПРАВИЛЬНО\nУСЛЫШАЛИ ПРИКАЗ!»",
+    white_text: str = "КАК ОДНА ОШИБКА\nСПАСЛА ФРОНТ?",
+    red_banner: str = "",
+    arrow_mode: str = "arrow",
+    target_size=(1280, 720),
+) -> str:
+    """
+    Стиль 4 «СССР Документалка»: контрастное Ч/Б архивное фото слева,
+    красная стрелка или обводка, тёмная подложка справа и крупный жёлто-белый кликбейт-текст.
+    """
+    w, h = target_size
+    bg = _fit_cover_crop(Image.open(image_path), w, h, focus_y=0.22).convert("L")
+    bg = ImageEnhance.Contrast(bg).enhance(1.28).convert("RGBA")
+
+    # Тёмный градиент справа под плотный текст
+    grad = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    gdraw = ImageDraw.Draw(grad)
+    start_x = int(w * 0.34)
+    for x in range(start_x, w):
+        p = (x - start_x) / max(1, (w - start_x))
+        a = int(235 * (p ** 0.75))
+        gdraw.line([(x, 0), (x, h)], fill=(6, 6, 8, a))
+    comp = Image.alpha_composite(bg, grad)
+
+    d = ImageDraw.Draw(comp)
+    # Красная стрелка или круг на левой части фото
+    if arrow_mode == "arrow":
+        d.line([(160, 560), (380, 320)], fill=(230, 22, 22, 255), width=16)
+        d.polygon([(405, 292), (332, 316), (376, 362)], fill=(230, 22, 22, 255))
+    elif arrow_mode == "circle":
+        d.ellipse([95, 110, 505, 595], outline=(230, 22, 22, 255), width=14)
+
+    bold_fonts = [
+        "assets/fonts/Oswald.ttf",
+        "C:/Windows/Fonts/impact.ttf",
+        "C:/Windows/Fonts/ariblk.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+    ]
+    font_main = _load_best_font(bold_fonts, 66)
+    font_sub = _load_best_font(bold_fonts, 58)
+    font_ban = _load_best_font(bold_fonts, 46)
+
+    def _wrap(txt: str, font, max_w: int):
+        out_lines = []
+        for raw_line in txt.strip().upper().splitlines():
+            words = raw_line.split()
+            cur = ""
+            for wd in words:
+                cand = f"{cur} {wd}".strip()
+                bb = d.textbbox((0, 0), cand, font=font)
+                if (bb[2] - bb[0]) <= max_w or not cur:
+                    cur = cand
+                else:
+                    out_lines.append(cur)
+                    cur = wd
+            if cur:
+                out_lines.append(cur)
+        return out_lines
+
+    text_x = int(w * 0.45)
+    max_tw = w - text_x - 36
+    y_cur = 34
+
+    for ln in _wrap(yellow_text, font_main, max_tw):
+        d.text((text_x, y_cur), ln, font=font_main, fill=(255, 220, 40, 255), stroke_width=6, stroke_fill=(0, 0, 0, 255))
+        y_cur += 74
+
+    y_cur += 14
+    for ln in _wrap(white_text, font_sub, max_tw):
+        d.text((text_x, y_cur), ln, font=font_sub, fill=(255, 255, 255, 255), stroke_width=6, stroke_fill=(0, 0, 0, 255))
+        y_cur += 66
+
+    if red_banner.strip():
+        bh = 82
+        d.rectangle([0, h - bh, w, h], fill=(195, 18, 18, 255))
+        b_txt = red_banner.strip().upper()
+        bb = d.textbbox((0, 0), b_txt, font=font_ban)
+        bx = max(20, (w - (bb[2] - bb[0])) // 2)
+        d.text((bx, h - bh + 15), b_txt, font=font_ban, fill=(255, 255, 255, 255), stroke_width=4, stroke_fill=(0, 0, 0, 230))
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_image_path)), exist_ok=True)
+    comp.convert("RGB").save(output_image_path, "JPEG", quality=95)
+    return output_image_path
