@@ -424,6 +424,7 @@ class VideoEditor:
         bg_image_path: Optional[Path] = None,
         sparks_overlay_path: Optional[Path] = None,
         bw_film_style: bool = False,
+        ordered_art_paths: Optional[List[Path]] = None,
         progress_callback: Optional[Callable[[float, str], None]] = None
     ) -> Path:
         """
@@ -437,12 +438,15 @@ class VideoEditor:
         import random
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        art_files = sorted([
-            f for f in arts_dir.iterdir()
-            if f.is_file() and f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
-        ])
+        if ordered_art_paths:
+            art_files = list(dict.fromkeys([p for p in ordered_art_paths if p.exists()]))
+        else:
+            art_files = sorted([
+                f for f in arts_dir.iterdir()
+                if f.is_file() and f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
+            ])
         if not art_files:
-            raise ValueError(f"В папке {arts_dir} нет иллюстраций/артов.")
+            raise ValueError(f"Нет иллюстраций/артов для сборки видео.")
 
         total_audio_sec = self.get_audio_duration(audio_path)
         if total_audio_sec <= 0:
@@ -482,10 +486,11 @@ class VideoEditor:
 
         frames_count = max(48, int(round(slide_duration_sec * 24)))
         baked_clips: List[Path] = []
+        baked_map: Dict[Path, Path] = {}
         total_a = len(art_files)
 
         for idx, art_p in enumerate(art_files):
-            clip_out = art_cache_dir / f"{art_p.stem}.mp4"
+            clip_out = art_cache_dir / f"{art_p.parent.name}_{art_p.stem}.mp4"
             if not (clip_out.exists() and clip_out.stat().st_size > 10000):
                 if progress_callback:
                     progress_callback(
@@ -585,23 +590,31 @@ class VideoEditor:
 
             if clip_out.exists() and clip_out.stat().st_size > 10000:
                 baked_clips.append(clip_out)
+                baked_map[art_p] = clip_out
 
         if not baked_clips:
             raise RuntimeError("Не удалось анимировать ни одного арта для сборки.")
 
-        rng = random.SystemRandom()
-        shuffled = list(baked_clips)
-        rng.shuffle(shuffled)
+        if ordered_art_paths:
+            playlist = [baked_map[p] for p in ordered_art_paths if p in baked_map]
+            if not playlist:
+                playlist = list(baked_clips)
+            while len(playlist) * slide_duration_sec < total_audio_sec + slide_duration_sec:
+                playlist.extend(playlist[:max(1, len(baked_clips))])
+        else:
+            rng = random.SystemRandom()
+            shuffled = list(baked_clips)
+            rng.shuffle(shuffled)
 
-        playlist: List[Path] = []
-        cur_d = 0.0
-        i_p = 0
-        while cur_d < (total_audio_sec + slide_duration_sec):
-            if i_p > 0 and i_p % len(shuffled) == 0:
-                rng.shuffle(shuffled)
-            playlist.append(shuffled[i_p % len(shuffled)])
-            cur_d += slide_duration_sec
-            i_p += 1
+            playlist: List[Path] = []
+            cur_d = 0.0
+            i_p = 0
+            while cur_d < (total_audio_sec + slide_duration_sec):
+                if i_p > 0 and i_p % len(shuffled) == 0:
+                    rng.shuffle(shuffled)
+                playlist.append(shuffled[i_p % len(shuffled)])
+                cur_d += slide_duration_sec
+                i_p += 1
 
         concat_file = output_path.parent / "temp_art_concat.txt"
         with open(concat_file, "w", encoding="utf-8") as f:

@@ -63,5 +63,6 @@ assets/voices/david*
 # Source movies & chopped clips (Sleep Lore)
 movies/
 clips_library/
+ussr_photo_library/
 assets/ambients/*.mp3
 projects/**/clips/

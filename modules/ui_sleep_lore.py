@@ -446,6 +446,44 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         st.divider()
         # -----------------------------------------------------------------
         st.divider()
+        with st.expander("🗂️ Постоянная библиотека фото СССР по темам (для точного совпадения со звуком)", expanded=True):
+            st.caption("Один раз наполните тематические папки (`ussr_photo_library/`): Сталин, Ленин, Дзержинский, Берия, СМЕРШ/война, Вермахт, Москва, Советский народ, Арктика. При монтаже ИИ сам подберёт фото под смысл каждой главы!")
+            from modules.ussr_photo_library import USSRPhotoLibrary, USSR_CATEGORIES
+            u_lib = USSRPhotoLibrary()
+            u_stats = u_lib.get_category_stats()
+            stat_cols = st.columns(3)
+            for idx_c, (ckey, cmeta) in enumerate(USSR_CATEGORIES.items()):
+                with stat_cols[idx_c % 3]:
+                    st.markdown(f"**`{ckey}/`** — {u_stats.get(ckey, 0)} фото  \n_{cmeta['title']}_")
+
+            c_ulib1, c_ulib2, c_ulib3 = st.columns([1.2, 1.5, 1.2])
+            with c_ulib1:
+                per_cat_cnt = st.number_input("Фото на каждую папку:", min_value=5, max_value=40, value=15, step=5, key="ussr_lib_per_cat")
+            with c_ulib2:
+                st.write("")
+                if st.button("📥 Наполнить все папки СССР уникальными фото", type="primary", use_container_width=True, key="btn_populate_ussr_lib"):
+                    lib_prog = st.progress(0.0)
+                    lib_stat = st.empty()
+                    cats = list(USSR_CATEGORIES.keys())
+                    total_added = 0
+                    for ci, ck in enumerate(cats):
+                        lib_prog.progress(ci / len(cats))
+                        added, now_cnt = u_lib.populate_category(
+                            ck,
+                            target_count=int(per_cat_cnt),
+                            progress_cb=lambda m: lib_stat.text(m)
+                        )
+                        total_added += added
+                    lib_prog.progress(1.0)
+                    st.success(f"Библиотека СССР пополнена! Добавлено {total_added} уникальных фото (всего в базе: {u_lib.total_photos()}).")
+                    st.rerun()
+            with c_ulib3:
+                st.write("")
+                if st.button("🧹 Проверить дубли в библиотеке", use_container_width=True, key="btn_dedup_ussr_lib"):
+                    rm_tot = sum(u_lib.deduplicate_category(ck) for ck in USSR_CATEGORIES)
+                    st.success(f"Удалено дубликатов: {rm_tot}. Всего уникальных фото: {u_lib.total_photos()}")
+                    st.rerun()
+
         with st.expander("📷 Пакетный сбор архивных фото СССР / ВОВ по сценарию (50–80 шт. в 1 клик)", expanded=False):
             st.caption("ИИ проанализирует текущий сценарий, составит 20–30 поисковых запросов и автоматически скачает реальные архивные фото в `art_scenes/` для 50-минутного слайд-шоу.")
             ussr_target_cnt = st.slider("Сколько фото скачать:", min_value=20, max_value=90, value=60, step=10, key="ussr_batch_cnt")
@@ -1156,17 +1194,19 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         montage_source = st.radio(
             "Откуда брать видеоряд для сборки:",
             [
+                "🗂️ Тематическая библиотека СССР (ussr_photo_library/ • автоподбор по смыслу глав и звука!)",
                 "🖼️ Арты с Wiki / иллюстрации проекта (art_scenes/ • 0% Content ID, Ken Burns на RTX GPU)",
                 "📂 Клипы текущего проекта (clips/)",
                 "💍 Библиотека: Властелин Колец (clips_library/lotr/)",
                 "⚡ Библиотека: Гарри Поттер (clips_library/harry_potter/)",
                 "🌌 Библиотека: Звёздные Войны (clips_library/star_wars/)",
             ],
-            index=0 if (pm.project_dir / "art_scenes").exists() and any((pm.project_dir / "art_scenes").glob("*.*")) else 1,
+            index=1 if (pm.project_dir / "art_scenes").exists() and any((pm.project_dir / "art_scenes").glob("*.*")) else 0,
             horizontal=False,
             key="montage_clips_source"
         )
-        use_art_slideshow = montage_source.startswith("🖼️")
+        use_ussr_semantic = montage_source.startswith("🗂️")
+        use_art_slideshow = montage_source.startswith("🖼️") or use_ussr_semantic
         art_scenes_dir = pm.project_dir / "art_scenes"
         art_scenes_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1180,11 +1220,16 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             montage_clips_dir = pm.clips_dir
 
         montage_clips_dir.mkdir(parents=True, exist_ok=True)
-        clips = sorted(
-            [f for f in art_scenes_dir.iterdir() if f.is_file() and f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")]
-            if use_art_slideshow
-            else montage_clips_dir.glob("*.mp4")
-        )
+        if use_ussr_semantic:
+            from modules.ussr_photo_library import USSRPhotoLibrary
+            _ulib_cnt = USSRPhotoLibrary().total_photos()
+            clips = [Path("ussr_photo_library")] * _ulib_cnt if _ulib_cnt > 0 else []
+        else:
+            clips = sorted(
+                [f for f in art_scenes_dir.iterdir() if f.is_file() and f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")]
+                if use_art_slideshow
+                else montage_clips_dir.glob("*.mp4")
+            )
 
         c_stat1, c_stat2 = st.columns(2)
         with c_stat1:
@@ -1195,7 +1240,9 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 st.warning("⚠️ Аудиодорожка пока не создана во вкладке 3.")
 
         with c_stat2:
-            if use_art_slideshow:
+            if use_ussr_semantic:
+                st.info(f"🗂️ Тематическая база СССР: **{len(clips)} фото** (подбор по смыслу глав)")
+            elif use_art_slideshow:
                 st.info(f"🖼️ Доступно артов: **{len(clips)} шт** в `art_scenes/`")
             else:
                 st.info(f"🎞️ Доступно шотов: **{len(clips)} шт** в `{montage_clips_dir}`")
@@ -1280,6 +1327,23 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 with st.spinner("Сборка длинного видеоролика..."):
                     try:
                         if use_art_slideshow:
+                            ordered_semantic_paths = None
+                            if use_ussr_semantic:
+                                stat_box.text("Подбор фото из тематической библиотеки СССР под смысл глав и звука...")
+                                from modules.ussr_photo_library import USSRPhotoLibrary
+                                ulib_seq = USSRPhotoLibrary()
+                                g_cli = None
+                                try:
+                                    g_cli = GeminiClient(model_name=model_name)
+                                except Exception:
+                                    g_cli = None
+                                ordered_semantic_paths = ulib_seq.build_semantic_photo_sequence(
+                                    chapters_dir=pm.chapters_dir,
+                                    audio_chapters_dir=pm.audio_dir / "chapters",
+                                    slide_duration_sec=float(slide_dur_sec),
+                                    gemini_client=g_cli,
+                                    get_audio_dur_fn=editor.get_audio_duration,
+                                )
                             editor.assemble_art_slideshow_timeline(
                                 arts_dir=art_scenes_dir,
                                 audio_path=final_audio,
@@ -1288,6 +1352,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                                 bg_image_path=custom_bg_path,
                                 sparks_overlay_path=sparks_path_arg,
                                 bw_film_style=use_bw_film,
+                                ordered_art_paths=ordered_semantic_paths,
                                 progress_callback=montage_callback
                             )
                         else:
