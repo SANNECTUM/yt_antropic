@@ -23,8 +23,9 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
     st.markdown("## 🌙 Длинные истории на ночь (Sleep Lore • 1–3 часа)")
     st.caption("Глубокий мифологический эпос (Google Gemini) • Нарезка фильмов (Scene Chopper) • Усыпляющая озвучка + Эмбиент костра • Защита от YouTube Content ID")
 
-    # Создаем 7 основных вкладок
-    tab_script, tab_chopper, tab_tts, tab_montage, tab_thumbs, tab_shorts, tab_files = st.tabs([
+    # Создаем 8 основных вкладок (0 — Автопилот + 1..7 по шагам)
+    tab_autopilot, tab_script, tab_chopper, tab_tts, tab_montage, tab_thumbs, tab_shorts, tab_files = st.tabs([
+        "🚀 0. Автопилот (1 клик)",
         "📜 1. Сценарий эпоса (1–2 часа)",
         "🎬 2. Нарезка фильмов (Scene Chopper)",
         "🎙️ 3. Озвучка & Эмбиент костра",
@@ -33,6 +34,166 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         "📱 6. Shorts-тизер (9:16)",
         "📂 7. Файлы проекта"
     ])
+
+    # =========================================================================
+    # ВКЛАДКА 0: АВТОПИЛОТ ПОД КЛЮЧ
+    # =========================================================================
+    with tab_autopilot:
+        st.subheader("🚀 0. Автопилот: создание видео под ключ в 1 клик")
+        st.caption("Полный цикл без остановок: План и 12 глав сценария → Подбор фото/арта по смыслу → Озвучка (VoiceStudio) + Эмбиент → Монтаж → Обложка + YouTube SEO → Shorts-тизер.")
+
+        import importlib
+        import modules.voicestudio_client
+        import modules.sleep_lore_autopilot
+        importlib.reload(modules.voicestudio_client)
+        importlib.reload(modules.sleep_lore_autopilot)
+        from modules.voicestudio_client import VoiceStudioClient
+        from modules.sleep_lore_autopilot import SleepLoreAutopilotRunner
+
+        c_ap1, c_ap2 = st.columns([2, 1])
+        with c_ap1:
+            ap_preset_keys = list(LoreScriptGenerator.PRESETS.keys())
+            ap_preset_labels = [
+                f"{LoreScriptGenerator.PRESETS[k]['title']} — {LoreScriptGenerator.PRESETS[k]['description'][:45]}..."
+                for k in ap_preset_keys
+            ]
+            ap_chosen_idx = st.selectbox(
+                "Вселенная / Пресет истории:",
+                range(len(ap_preset_keys)),
+                format_func=lambda i: ap_preset_labels[i],
+                key="ap_lore_preset_select"
+            )
+            ap_preset_key = ap_preset_keys[ap_chosen_idx]
+            ap_preset = LoreScriptGenerator.PRESETS[ap_preset_key]
+        with c_ap2:
+            ap_num_chapters = st.slider("Количество глав:", min_value=4, max_value=12, value=8, key="ap_num_chapters")
+
+        ap_def_subj = ap_preset["prompt_subject"] or "Напишите тему, вселенную или эпоху..."
+        if st.session_state.get("_last_ap_preset") != ap_preset_key:
+            st.session_state["ap_subject_input"] = ap_def_subj
+            st.session_state["_last_ap_preset"] = ap_preset_key
+
+        ap_subject = st.text_area("Тема и ключевые события:", height=95, key="ap_subject_input")
+
+        c_vis, c_aud = st.columns(2)
+        with c_vis:
+            st.markdown("#### 🎞️ Видеоряд")
+            ap_vis_options = [
+                ("ussr_library", "🗂️ Тематическая библиотека СССР (ussr_photo_library/)"),
+                ("art_scenes", "🖼️ Арты текущего проекта (art_scenes/)"),
+                ("clips_lotr", "💍 Клипы: Властелин Колец (clips_library/lotr/)"),
+                ("clips_hp", "⚡ Клипы: Гарри Поттер (clips_library/harry_potter/)"),
+                ("clips_sw", "🌌 Клипы: Звёздные Войны (clips_library/star_wars/)"),
+                ("clips_project", "📂 Клипы текущего проекта (clips/)"),
+            ]
+            ap_vis_idx = st.selectbox(
+                "Источник видеоряда:",
+                range(len(ap_vis_options)),
+                format_func=lambda i: ap_vis_options[i][1],
+                index=0 if ap_preset_key.startswith("ussr_") else 1,
+                key="ap_vis_mode_sel"
+            )
+            ap_vis_mode = ap_vis_options[ap_vis_idx][0]
+            ap_slide_dur = st.slider("Длительность слайда (сек):", min_value=10, max_value=30, value=16, step=2, key="ap_slide_dur")
+            ap_bw_film = st.checkbox("🎞️ Чёрно-белый советский кинофильтр", value=ap_preset_key.startswith("ussr_"), key="ap_bw_film")
+            ap_bfme2_frame = st.checkbox("💍 Зелёная рамка BFME2 с крутящимся Кольцом", value=False, key="ap_bfme2_frame")
+            ap_sparks = st.checkbox("✨ Золотые искры (Звёздная пыль)", value=True, key="ap_sparks")
+
+        with c_aud:
+            st.markdown("#### 🎙️ Озвучка и эмбиент")
+            ap_vs = VoiceStudioClient()
+            ap_vs_on = ap_vs.is_running()
+            ap_voice_id = "narrator_whisper_baritone"
+            if ap_vs_on:
+                st.success("🟢 VoiceStudio активен (`:3900`)")
+                ap_voices = ap_vs.list_available_voices()
+                if ap_voices:
+                    def_vi = 0
+                    for vi_idx, vi_item in enumerate(ap_voices):
+                        if "whisper" in vi_item["name"].lower() or "narrator_calm" in vi_item["name"].lower():
+                            def_vi = vi_idx
+                            break
+                    chosen_vi = st.selectbox(
+                        "Голос VoiceStudio:",
+                        range(len(ap_voices)),
+                        index=def_vi,
+                        format_func=lambda i: f"🎙️ {ap_voices[i]['title']}",
+                        key="ap_vs_voice_sel"
+                    )
+                    ap_voice_id = ap_voices[chosen_vi]["id"]
+            else:
+                st.warning("🟡 VoiceStudio не запущен — при старте будет использован резервный Edge-TTS (`ru-RU-DmitryNeural`).")
+
+            ap_vs_speed = st.slider("Темп речи:", min_value=0.85, max_value=1.08, value=0.98, step=0.01, key="ap_vs_speed")
+            ap_vs_steps = st.select_slider("Качество / скорость (steps):", options=[12, 16, 20, 24], value=20, key="ap_vs_steps")
+
+            ap_mixer = AmbientMixer()
+            ap_ambs = ap_mixer.list_available_ambients()
+            ap_amb_choices = [("none", "🔇 Без фоновой мелодии")] + [(a["id"], f"🎵 {a['name']}") for a in ap_ambs]
+            ap_amb_idx = st.selectbox(
+                "Фоновый эмбиент:",
+                range(len(ap_amb_choices)),
+                index=1 if len(ap_amb_choices) > 1 else 0,
+                format_func=lambda i: ap_amb_choices[i][1],
+                key="ap_amb_sel"
+            )
+            ap_amb_preset = ap_amb_choices[ap_amb_idx][0]
+            ap_amb_vol = st.slider("Громкость фона (%):", min_value=4, max_value=25, value=10, step=1, key="ap_amb_vol")
+
+        c_opt1, c_opt2 = st.columns(2)
+        with c_opt1:
+            ap_gen_shorts = st.checkbox("📱 Также собрать Shorts-тизер (9:16)", value=True, key="ap_gen_shorts")
+        with c_opt2:
+            ap_resume = st.checkbox("♻️ Продолжать с уже готовых глав и аудио (не делать повторно)", value=True, key="ap_resume_existing")
+
+        if st.button("🚀 ЗАПУСТИТЬ АВТОПИЛОТ ПОД КЛЮЧ", type="primary", use_container_width=True, key="btn_run_sleep_autopilot"):
+            if not ap_subject.strip() or ap_subject.strip().startswith("Напишите тему"):
+                st.error("Укажите тему истории перед запуском автопилота.")
+            else:
+                ap_prog = st.progress(0.0)
+                ap_stat = st.empty()
+                try:
+                    runner = SleepLoreAutopilotRunner(pm, model_name=model_name)
+                    res = runner.run(
+                        subject=ap_subject.strip(),
+                        num_chapters=ap_num_chapters,
+                        visual_mode=ap_vis_mode,
+                        slide_dur_sec=float(ap_slide_dur),
+                        voice_id=ap_voice_id,
+                        vs_speed=ap_vs_speed,
+                        vs_steps=ap_vs_steps,
+                        vs_denoise=False,
+                        ambient_preset=ap_amb_preset,
+                        ambient_vol_pct=ap_amb_vol,
+                        use_bw_film=ap_bw_film,
+                        use_bfme2_frame=ap_bfme2_frame,
+                        use_sparks_overlay=ap_sparks,
+                        generate_shorts=ap_gen_shorts,
+                        resume_existing=ap_resume,
+                        progress_callback=lambda p, m: (ap_prog.progress(p), ap_stat.text(m)),
+                    )
+                    st.session_state["ap_last_result"] = res
+                    st.success("🎉 Автопилот успешно завершил создание видео, обложки и SEO!")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Ошибка автопилота: {e}")
+
+        ap_res = st.session_state.get("ap_last_result")
+        if ap_res:
+            st.divider()
+            st.markdown("### ✅ Результаты последнего запуска автопилота")
+            if ap_res.get("cover_path") and Path(ap_res["cover_path"]).exists():
+                st.image(ap_res["cover_path"], caption="Готовая обложка (1280×720)", width=480)
+            if ap_res.get("video_path") and Path(ap_res["video_path"]).exists():
+                st.video(ap_res["video_path"])
+            if ap_res.get("shorts_path") and Path(ap_res["shorts_path"]).exists():
+                st.markdown("#### 📱 Готовый Shorts-тизер")
+                st.video(ap_res["shorts_path"])
+            seo_res = ap_res.get("seo") or {}
+            if seo_res:
+                st.text_input("YouTube Заголовок:", value=seo_res.get("title", ""), key="ap_seo_t")
+                st.text_area("YouTube Описание:", value=seo_res.get("description", ""), height=160, key="ap_seo_d")
+                st.text_input("YouTube Теги:", value=seo_res.get("tags", ""), key="ap_seo_tags")
 
     # =========================================================================
     # ВКЛАДКА 1: СЦЕНАРИЙ ЭПОСА
