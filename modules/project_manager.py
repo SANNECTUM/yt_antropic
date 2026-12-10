@@ -177,3 +177,10 @@ class ProjectManager:
         d = self.project_dir / "chapters"
         d.mkdir(parents=True, exist_ok=True)
         return d
+
+    @property
+    def thumbnails_dir(self) -> Path:
+        """Папка для обложек и исходников обложек проекта."""
+        d = self.project_dir / "thumbnails"
+        d.mkdir(parents=True, exist_ok=True)
+        return d

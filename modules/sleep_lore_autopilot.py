@@ -345,10 +345,12 @@ class SleepLoreAutopilotRunner:
                     def_h1 = "HISTORIA OCULTA" if lang == "es" else "ТАЙНАЯ ИСТОРИЯ"
                     def_h2 = "DE LA URSS" if lang == "es" else "СССР"
                     create_ussr_doc_thumb(
-                        bg_img_path=str(files[0]),
+                        image_path=str(files[0]),
                         output_image_path=str(cover_out),
-                        top_badge=concepts.get("style3", {}).get("top_text", def_badge),
-                        main_headline=f"{s2.get('line1', def_h1)} {s2.get('line2', def_h2)}".strip(),
+                        yellow_text=str(s2.get("line1", def_h1)).strip().upper(),
+                        white_text=str(s2.get("line2", def_h2)).strip().upper(),
+                        red_banner=str(concepts.get("style3", {}).get("top_text", def_badge)).strip().upper(),
+                        arrow_mode="arrow",
                     )
                     cover_created = True
                     break
@@ -375,7 +377,7 @@ class SleepLoreAutopilotRunner:
                 cover_created = True
             elif len(pool) == 1:
                 create_sleep_lore_thumb_3_hero(
-                    bg_img_path=str(pool[0]),
+                    input_image_path=str(pool[0]),
                     output_image_path=str(cover_out),
                     top_text=concepts.get("style3", {}).get("top_text", "HISTORIA NOCTURNA" if lang == "es" else "ИСТОРИЯ НА НОЧЬ"),
                 )
