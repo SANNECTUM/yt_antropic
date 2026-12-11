@@ -164,7 +164,7 @@ class AmbientMixer:
         filter_complex = (
             f"[0:a]volume={voice_volume:.2f}[v];"
             f"[1:a]volume={ambient_volume:.2f}[a];"
-            f"[v][a]amix=inputs=2:duration=first:dropout_transition=3[out]"
+            f"[v][a]amix=inputs=2:duration=first:dropout_transition=3:normalize=0[out]"
         )
 
         cmd = [

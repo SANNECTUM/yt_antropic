@@ -144,7 +144,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
                 key="ap_amb_sel"
             )
             ap_amb_preset = ap_amb_choices[ap_amb_idx][0]
-            ap_amb_vol = st.slider("Громкость фона (%):", min_value=4, max_value=35, value=18, step=1, key="ap_amb_vol")
+            ap_amb_vol = st.slider("Громкость фона (%):", min_value=4, max_value=60, value=28, step=1, key="ap_amb_vol")
 
         c_opt1, c_opt2, c_opt3 = st.columns(3)
         with c_opt1:
