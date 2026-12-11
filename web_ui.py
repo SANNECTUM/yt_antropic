@@ -147,21 +147,14 @@ with st.sidebar:
         st.rerun()
         
     available_models = [
-        "gemini-2.5-flash",
-        "gemini-2.5-pro",
-        "gemini-2.5-flash-lite",
-        "✏️ Другая модель (ввести вручную)"
+        "gemini-4-hydrogen",
     ]
-    selected_option = st.selectbox(
-        "Модель Gemini", 
-        available_models, 
+    model_name = st.selectbox(
+        "Модель Gemini",
+        available_models,
         index=0,
-        help="Основная рабочая модель Google AI Studio API. При перегрузке (503) система автоматически переключается на резервную."
+        help="Используется Gemini 4 Hydrogen (при временной перегрузке 503 автоматически срабатывает резерв)."
     )
-    if selected_option == "✏️ Другая модель (ввести вручную)":
-        model_name = st.text_input("Введите точное имя модели", value="gemini-2.5-flash")
-    else:
-        model_name = selected_option
 
 # Проверяем тип проекта: если Sleep Lore — отображаем специализированный интерфейс для длинных видео
 project_type = pm.get_project_type()

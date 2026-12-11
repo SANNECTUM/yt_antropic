@@ -49,7 +49,7 @@ if GEMINI_API_KEY:
     os.environ["GEMINI_API_KEY"] = GEMINI_API_KEY
 
 # Модели Gemini
-DEFAULT_GEMINI_MODEL = get_secret("DEFAULT_GEMINI_MODEL", "gemini-2.5-flash")
+DEFAULT_GEMINI_MODEL = get_secret("DEFAULT_GEMINI_MODEL", "gemini-4-hydrogen")
 
 # Настройки озвучки (Edge-TTS)
 DEFAULT_TTS_VOICE = get_secret("DEFAULT_TTS_VOICE", "ru-RU-DmitryNeural")
