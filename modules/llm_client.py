@@ -42,12 +42,13 @@ class GeminiClient:
             http_options={"httpx_client": http_client}
         )
 
-        # Скоростной стек моделей (сначала ультра-быстрые и не исчерпавшие дневной лимит Free Tier)
+        # Скоростной стек актуальных моделей (если основная перегружена 503 или исчерпала лимит — переключаемся на резерв)
         self.fallback_models = [
             self.primary_model,
-            "gemini-3.5-flash-lite",
-            "gemini-3.1-flash-lite",
-            "gemini-3.8-flash"
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-2.0-flash",
+            "gemini-2.0-flash-lite",
         ]
         # Убираем дубликаты
         seen = set()
@@ -112,7 +113,8 @@ class GeminiClient:
                                 )
                             except Exception:
                                 pass
-                            time.sleep(2.0 * (attempt + 1))
+                            delay = 4.0 * (attempt + 1) if ("503" in err_msg or "unavailable" in err_low or "demand" in err_low) else 2.0 * (attempt + 1)
+                            time.sleep(delay)
                             continue
                         break  # переходим к следующей модели
                     # Если 404 или 429 — сразу пробуем следующую модель
