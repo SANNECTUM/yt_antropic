@@ -42,14 +42,16 @@ class GeminiClient:
             http_options={"httpx_client": http_client}
         )
 
-        # Основная модель — Gemini 4 Hydrogen; при 503/лимитах автоматически переключаемся на резерв
+        # Основная модель — Gemini 4 Hydrogen; при 503/лимитах переключаемся только на актуальные модели 4 и 3 поколений
         self.fallback_models = [
             self.primary_model,
             "gemini-4-hydrogen",
             "gemini-4-carbon",
             "gemini-4-argon",
+            "gemini-4-neon",
             "gemini-3.8-flash",
-            "gemini-2.5-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
         ]
         # Убираем дубликаты
         seen = set()
