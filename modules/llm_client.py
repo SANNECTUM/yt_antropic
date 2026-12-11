@@ -42,16 +42,14 @@ class GeminiClient:
             http_options={"httpx_client": http_client}
         )
 
-        # Основная модель — Gemini 4 Hydrogen; при 503/лимитах переключаемся только на актуальные модели 4 и 3 поколений
+        # Основная модель — Gemini 4 Hydrogen; при 503/лимитах сразу переключаемся на рабочие модели 3-го поколения
         self.fallback_models = [
             self.primary_model,
             "gemini-4-hydrogen",
-            "gemini-4-carbon",
-            "gemini-4-argon",
-            "gemini-4-neon",
-            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash",
             "gemini-3.5-flash-lite",
-            "gemini-3.1-flash-lite",
+            "gemini-3-flash-preview",
         ]
         # Убираем дубликаты
         seen = set()
@@ -108,7 +106,10 @@ class GeminiClient:
                         ]
                     )
                     if is_transient_net:
-                        if attempt < 2:
+                        is_overload = ("503" in err_msg or "unavailable" in err_low or "demand" in err_low)
+                        # При 503 (перегрузка модели) делаем максимум 1 короткий повтор и сразу уходим на следующую модель
+                        max_retries = 1 if is_overload else 2
+                        if attempt < max_retries:
                             try:
                                 self.client = genai.Client(
                                     api_key=config.GEMINI_API_KEY,
@@ -116,8 +117,7 @@ class GeminiClient:
                                 )
                             except Exception:
                                 pass
-                            delay = 4.0 * (attempt + 1) if ("503" in err_msg or "unavailable" in err_low or "demand" in err_low) else 2.0 * (attempt + 1)
-                            time.sleep(delay)
+                            time.sleep(2.0 * (attempt + 1))
                             continue
                         break  # переходим к следующей модели
                     # Если 404 или 429 — сразу пробуем следующую модель
