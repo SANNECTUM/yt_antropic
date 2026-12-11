@@ -80,17 +80,23 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
             st.markdown("#### 🎞️ Видеоряд")
             ap_vis_options = [
                 ("ussr_library", "🗂️ Тематическая библиотека СССР (ussr_photo_library/)"),
-                ("art_scenes", "🖼️ Арты текущего проекта (art_scenes/)"),
                 ("clips_lotr", "💍 Клипы: Властелин Колец (clips_library/lotr/)"),
                 ("clips_hp", "⚡ Клипы: Гарри Поттер (clips_library/harry_potter/)"),
                 ("clips_sw", "🌌 Клипы: Звёздные Войны (clips_library/star_wars/)"),
                 ("clips_project", "📂 Клипы текущего проекта (clips/)"),
             ]
+            def_vis_idx = 0
+            if ap_preset_key.startswith("hp_"):
+                def_vis_idx = 2
+            elif ap_preset_key.startswith("sw_"):
+                def_vis_idx = 3
+            elif not ap_preset_key.startswith("ussr_"):
+                def_vis_idx = 1
             ap_vis_idx = st.selectbox(
                 "Источник видеоряда:",
                 range(len(ap_vis_options)),
                 format_func=lambda i: ap_vis_options[i][1],
-                index=0 if ap_preset_key.startswith("ussr_") else 1,
+                index=def_vis_idx,
                 key="ap_vis_mode_sel"
             )
             ap_vis_mode = ap_vis_options[ap_vis_idx][0]
@@ -155,7 +161,7 @@ def render_sleep_lore_interface(pm: ProjectManager, model_name: str):
         with c_opt2:
             ap_gen_shorts = st.checkbox("📱 Также собрать Shorts-тизер (9:16)", value=True, key="ap_gen_shorts")
         with c_opt3:
-            ap_resume = st.checkbox("♻️ Продолжать с уже готовых глав и аудио", value=True, key="ap_resume_existing")
+            ap_resume = st.checkbox("♻️ Продолжать с уже готовых глав и аудио", value=False, key="ap_resume_existing")
 
         if st.button("🚀 ЗАПУСТИТЬ АВТОПИЛОТ ПОД КЛЮЧ", type="primary", use_container_width=True, key="btn_run_sleep_autopilot"):
             if not ap_subject.strip() or ap_subject.strip().startswith("Напишите тему"):

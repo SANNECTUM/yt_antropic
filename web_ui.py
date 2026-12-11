@@ -147,19 +147,19 @@ with st.sidebar:
         st.rerun()
         
     available_models = [
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
-        "gemini-3.8-flash",
+        "gemini-2.5-flash",
+        "gemini-2.5-pro",
+        "gemini-2.5-flash-lite",
         "✏️ Другая модель (ввести вручную)"
     ]
     selected_option = st.selectbox(
         "Модель Gemini", 
         available_models, 
         index=0,
-        help="gemini-3.5-flash-lite — новейшая супер-быстрая модель Google (ответ за 1-2 сек). При необходимости система автоматически использует резервные модели."
+        help="Основная рабочая модель Google AI Studio API. При перегрузке (503) система автоматически переключается на резервную."
     )
     if selected_option == "✏️ Другая модель (ввести вручную)":
-        model_name = st.text_input("Введите точное имя модели", value="gemini-3.5-flash-lite")
+        model_name = st.text_input("Введите точное имя модели", value="gemini-2.5-flash")
     else:
         model_name = selected_option
 
