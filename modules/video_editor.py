@@ -285,7 +285,7 @@ class VideoEditor:
             is_video_bg = bg_file.suffix.lower() in (".mp4", ".webm", ".mov")
             has_sparks = bool(sparks_overlay_path and sparks_overlay_path.exists())
             dur_tag = f"d{max_clip_dur:.1f}" if (max_clip_dur and max_clip_dur > 0) else "full"
-            frame_tag = "bfme2_v1" if is_video_bg else "85_bright_v2"
+            frame_tag = "bfme2_v2" if is_video_bg else "85_bright_v2"
             sp_tag = f"_sp_{sparks_overlay_path.stem}" if has_sparks else ""
             bg_sig = hashlib.md5(f"{bg_file.name}|{bg_stat.st_size}|{int(bg_stat.st_mtime)}|{frame_tag}|{dur_tag}{sp_tag}".encode()).hexdigest()[:10]
             framed_dir = output_path.parent / "render" / f"framed_clips_{bg_sig}"
@@ -296,8 +296,8 @@ class VideoEditor:
                 if use_nvenc
                 else ["-c:v", "libx264", "-preset", "superfast", "-crf", "23", "-threads", "0"]
             )
-            fg_w, fg_h = (1680, 640) if is_video_bg else (1632, 918)
-            ov_xy = "122:218" if is_video_bg else "(W-w)/2:(H-h)/2"
+            fg_w, fg_h = (1690, 638) if is_video_bg else (1632, 918)
+            ov_xy = "114:240" if is_video_bg else "(W-w)/2:(H-h)/2"
             if has_sparks:
                 filter_complex = (
                     f"[0:v]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1[bg];"
@@ -474,12 +474,12 @@ class VideoEditor:
 
         is_video_bg = bool(bg_file and bg_file.suffix.lower() in (".mp4", ".webm", ".mov"))
         has_sparks = bool(sparks_overlay_path and sparks_overlay_path.exists())
-        tw, th = (1680, 640) if is_video_bg else (1632, 918)
-        ov_xy = "122:218" if is_video_bg else "(W-w)/2:(H-h)/2"
+        tw, th = (1690, 638) if is_video_bg else (1632, 918)
+        ov_xy = "114:240" if is_video_bg else "(W-w)/2:(H-h)/2"
         sp_tag = f"_sp_{sparks_overlay_path.stem}" if has_sparks else ""
         bw_tag = "_bw" if bw_film_style else ""
         bg_sig = hashlib.md5(
-            f"{bg_file.name if bg_file else 'nobg'}|{int(slide_duration_sec)}|{'bfme2' if is_video_bg else 'art_kb_v1'}{sp_tag}{bw_tag}".encode()
+            f"{bg_file.name if bg_file else 'nobg'}|{int(slide_duration_sec)}|{'bfme2_v2' if is_video_bg else 'art_kb_v1'}{sp_tag}{bw_tag}".encode()
         ).hexdigest()[:10]
         art_cache_dir = output_path.parent / "render" / f"art_clips_{bg_sig}"
         art_cache_dir.mkdir(parents=True, exist_ok=True)
