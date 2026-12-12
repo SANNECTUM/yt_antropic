@@ -23,7 +23,10 @@ class PixabayDownloader:
 
     def __init__(self, api_key: Optional[str] = None, proxy: Optional[str] = None):
         self.api_key = (api_key or config.PIXABAY_API_KEY or os.getenv("PIXABAY_API_KEY", "")).strip()
-        self.proxy = proxy if proxy is not None else (os.getenv("PIXABAY_PROXY") or os.getenv("PEXELS_PROXY") or detect_local_proxy())
+        raw_proxy = proxy if proxy is not None else (os.getenv("PIXABAY_PROXY") or os.getenv("PEXELS_PROXY") or detect_local_proxy())
+        if raw_proxy and raw_proxy.startswith("socks5://"):
+            raw_proxy = "socks5h://" + raw_proxy[len("socks5://"):]
+        self.proxy = raw_proxy
 
     def is_configured(self) -> bool:
         return bool(self.api_key)

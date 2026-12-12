@@ -66,7 +66,10 @@ class PexelsDownloader:
     """
 
     def __init__(self, proxy: Optional[str] = None):
-        self.proxy = proxy if proxy is not None else detect_local_proxy()
+        raw_proxy = proxy if proxy is not None else (os.getenv("PEXELS_PROXY") or os.getenv("PIXABAY_PROXY") or detect_local_proxy())
+        if raw_proxy and raw_proxy.startswith("socks5://"):
+            raw_proxy = "socks5h://" + raw_proxy[len("socks5://"):]
+        self.proxy = raw_proxy
         self.client_id = PEXELS_CLIENT_ID
 
     def _get_session(self) -> requests.Session:
