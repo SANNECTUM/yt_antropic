@@ -317,37 +317,79 @@ class VoiceStudioClient:
         return output_path
 
     @staticmethod
-    def _concat_wavs(wav_files: List[Path], output_path: Path) -> None:
-        """Бесшовно склеивает WAV-фрагменты и кодирует в MP3 (или WAV) через FFmpeg."""
+    def _concat_wavs(wav_files: List[Path], output_path: Path, pause_sec: float = 0.35) -> None:
+        """Плавно склеивает WAV-фрагменты (микро-fade по краям + пауза между блоками) и кодирует в MP3/WAV."""
+        import array
+        import wave
+
         ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
-        list_file = output_path.parent / f"_vs_concat_{int(time.time())}.txt"
+        combined_wav = output_path.parent / f"_vs_combined_{int(time.time())}.wav"
         try:
-            with open(list_file, "w", encoding="utf-8") as lf:
-                for wf in wav_files:
-                    clean_p = str(wf.resolve()).replace("\\", "/")
-                    lf.write(f"file '{clean_p}'\n")
+            params = None
+            merged = array.array("h")
+            for idx, wf in enumerate(wav_files):
+                with wave.open(str(wf), "rb") as w:
+                    cur_params = (w.getnchannels(), w.getsampwidth(), w.getframerate())
+                    if params is None:
+                        params = cur_params
+                    elif cur_params != params:
+                        raise ValueError("Incompatible WAV parameters")
+                    samples = array.array("h")
+                    samples.frombytes(w.readframes(w.getnframes()))
+
+                nchannels, _, sr = params
+                n_frames = len(samples) // nchannels
+                if n_frames > 0:
+                    fade_in_frames = min(n_frames // 4, int(sr * 0.015))
+                    fade_out_ms = 0.060 if idx == len(wav_files) - 1 else 0.025
+                    fade_out_frames = min(n_frames // 4, int(sr * fade_out_ms))
+                    for f in range(fade_in_frames):
+                        gain = f / fade_in_frames
+                        for ch in range(nchannels):
+                            pos = f * nchannels + ch
+                            samples[pos] = int(samples[pos] * gain)
+                    for f in range(fade_out_frames):
+                        gain = (fade_out_frames - f) / fade_out_frames
+                        for ch in range(nchannels):
+                            pos = (n_frames - fade_out_frames + f) * nchannels + ch
+                            samples[pos] = int(samples[pos] * gain)
+                    merged.extend(samples)
+
+                import random as _rnd
+                rng_p = _rnd.Random(idx * 7919 + n_frames)
+                silence_sec = rng_p.uniform(0.24, 0.56) if idx < len(wav_files) - 1 else 0.45
+                silence_len = int(sr * silence_sec) * nchannels
+                if silence_len > 0:
+                    # Мягкий естественный студийный room-tone вместо мёртвого цифрового нуля [0]
+                    room_floor = array.array("h", (rng_p.randint(-3, 3) for _ in range(silence_len)))
+                    merged.extend(room_floor)
+
+            if params is None:
+                raise RuntimeError("Нет аудиофрагментов для склейки.")
+
+            with wave.open(str(combined_wav), "wb") as out_w:
+                out_w.setnchannels(params[0])
+                out_w.setsampwidth(params[1])
+                out_w.setframerate(params[2])
+                out_w.writeframes(merged.tobytes())
 
             if output_path.suffix.lower() == ".mp3":
                 cmd = [
                     ffmpeg_exe, "-y",
-                    "-f", "concat", "-safe", "0", "-i", str(list_file),
+                    "-i", str(combined_wav),
+                    "-af", "highpass=f=65,equalizer=f=175:t=q:w=1.2:g=1.4,lowpass=f=14800",
                     "-c:a", "libmp3lame", "-b:a", "192k",
                     str(output_path),
                 ]
+                res = subprocess.run(cmd, capture_output=True, text=True)
+                if res.returncode != 0:
+                    raise RuntimeError(f"Ошибка кодирования MP3 в FFmpeg: {res.stderr[-500:]}")
             else:
-                cmd = [
-                    ffmpeg_exe, "-y",
-                    "-f", "concat", "-safe", "0", "-i", str(list_file),
-                    "-c:a", "pcm_s16le",
-                    str(output_path),
-                ]
-
-            res = subprocess.run(cmd, capture_output=True, text=True)
-            if res.returncode != 0:
-                raise RuntimeError(f"Ошибка склейки FFmpeg: {res.stderr[-500:]}")
+                import shutil
+                shutil.move(str(combined_wav), str(output_path))
         finally:
-            if list_file.exists():
+            if combined_wav.exists():
                 try:
-                    list_file.unlink()
+                    combined_wav.unlink()
                 except Exception:
                     pass

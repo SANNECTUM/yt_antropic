@@ -414,7 +414,7 @@ class LoreScriptGenerator:
         сохраняя спокойный ночной тон и весь объём фактов.
         """
         lang_keep = (
-            "\n6. ЯЗЫК: Оставь текст СТРОГО НА ИСПАНСКОМ ЯЗЫКЕ (español natural y literario), НЕ переводи на русский."
+            "\n6. ЯЗЫК И ЕСТЕСТВЕННОСТЬ (ES): Оставь текст СТРОГО НА ИСПАНСКОМ ЯЗЫКЕ, как речь живого испаноязычного рассказчика. Убери типичные испанские ИИ-штампы ('tapiz del destino', 'ecos del tiempo', 'hilos invisibles', 'testimonio silencioso', 'un recordatorio constante', 'en el corazón de')."
             if lang == "es"
             else ""
         )
