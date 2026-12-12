@@ -337,7 +337,7 @@ class VideoPipelineRunner:
             aligned_scenes = AudioSceneAligner.align_script_to_audio(
                 script_text=clean_voiceover,
                 audio_path=audio_path,
-                target_scene_duration=18.0,
+                target_scene_duration=8.0,
                 use_gemini=False,
                 style_context=topic
             )
