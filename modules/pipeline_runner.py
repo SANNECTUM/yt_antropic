@@ -16,6 +16,7 @@ from modules.audio_aligner import AudioSceneAligner
 from modules.pexels_downloader import PexelsDownloader
 from modules.pixabay_downloader import PixabayDownloader
 from modules.motion_graphics import MotionGraphicsRenderer, extract_motion_cues_with_positions
+from modules.science_media_library import ScienceMediaLibrary
 from modules.timeline_builder import TimelineBuilder
 from modules.scene_parser import save_scenes
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageOps, ImageEnhance
@@ -330,7 +331,7 @@ class VideoPipelineRunner:
         tl_builder = TimelineBuilder(self.pm.project_dir)
         final_video_path = self.pm.project_dir / "final_video.mp4"
 
-        if visual_mode in ("pexels", "pixabay_pexels", "pixabay"):
+        if visual_mode in ("pexels", "pixabay_pexels", "pixabay", "science_library"):
             if progress_callback:
                 progress_callback(0.50, f"Шаг {cur_step}/{total_steps}: Точная нарезка сцен под реальный голос...")
 
@@ -392,6 +393,8 @@ class VideoPipelineRunner:
                     if t_idx not in motion_map:
                         motion_map[t_idx] = cue
             mg_renderer = MotionGraphicsRenderer(resolution=(1280, 720), fps=30) if motion_map else None
+            slib = ScienceMediaLibrary() if visual_mode == "science_library" else None
+            used_lib_files: set = set()
 
             for idx, s in enumerate(aligned_scenes):
                 dest_file = self.pm.visuals_dir / f"scene_{s.index:03d}.mp4"
@@ -410,6 +413,15 @@ class VideoPipelineRunner:
                         continue
                     except Exception as mg_err:
                         print(f"[MotionGraphics] Ошибка рендера кадра {idx+1}, переключение на B-Roll: {mg_err}")
+
+                if slib is not None:
+                    picked = slib.pick_clip_for_scene(q, s.text, used_lib_files)
+                    if picked and picked.exists():
+                        import shutil
+                        lib_dest = self.pm.visuals_dir / f"scene_{s.index:03d}{picked.suffix.lower()}"
+                        shutil.copy2(picked, lib_dest)
+                        s.visual_path = f"visuals/{lib_dest.name}"
+                        continue
 
                 if progress_callback:
                     p = 0.62 + 0.16 * ((idx + 1) / max(total_sc, 1))

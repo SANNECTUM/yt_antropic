@@ -232,14 +232,65 @@ with tab_autopilot:
             auto_vis_mode = st.radio(
                 "Визуальный ряд:",
                 [
+                    "🗂️ Локальная библиотека (Планеты / Динозавры / Неандертальцы — мгновенно!)",
                     "🎬 Pixabay + Pexels B-Roll (HD/4K видео — для ЭкзоМир / науки / расследований)",
                     "🎬 Только Pexels B-Roll (живые видеоклипы без повторов)",
                     "🎨 AI-иллюстрации (16:9)"
                 ],
-                index=0,
+                index=1,
                 key="auto_vis_mode_radio"
             )
-            vis_mode_code = "pixabay_pexels" if "Pixabay" in auto_vis_mode else ("pexels" if "Pexels" in auto_vis_mode else "ai_images")
+            if "Локальная" in auto_vis_mode:
+                vis_mode_code = "science_library"
+            elif "Pixabay" in auto_vis_mode:
+                vis_mode_code = "pixabay_pexels"
+            elif "Pexels" in auto_vis_mode:
+                vis_mode_code = "pexels"
+            else:
+                vis_mode_code = "ai_images"
+
+            with st.expander("🗂️ Библиотека: Планеты / Динозавры / Неандертальцы", expanded=False):
+                from modules.science_media_library import ScienceMediaLibrary, SCIENCE_CATEGORIES
+                slib_ui = ScienceMediaLibrary()
+                s_stats = slib_ui.get_stats()
+                st.caption(f"Всего на диске: **{slib_ui.total_files()} файлов** (`science_media_library/`). При выборе локальной библиотеки монтаж идёт мгновенно без скачивания.")
+                for cat_k, cat_info in SCIENCE_CATEGORIES.items():
+                    st_c = s_stats.get(cat_k, {})
+                    st.write(f"• {cat_info['title']}: **{st_c.get('videos', 0)} видео**, **{st_c.get('images', 0)} фото**")
+
+                sel_cat_up = st.selectbox(
+                    "Папка для загрузки своих файлов:",
+                    list(SCIENCE_CATEGORIES.keys()),
+                    format_func=lambda k: SCIENCE_CATEGORIES[k]["title"],
+                    key="slib_cat_up_sel"
+                )
+                up_files = st.file_uploader(
+                    "Загрузить свои видео (.mp4) или фото (.jpg/.png):",
+                    type=["mp4", "mov", "jpg", "jpeg", "png", "webp"],
+                    accept_multiple_files=True,
+                    key="slib_file_uploader"
+                )
+                if up_files:
+                    saved_cnt = 0
+                    for uf in up_files:
+                        dst = slib_ui.root_dir / sel_cat_up / uf.name
+                        dst.write_bytes(uf.getvalue())
+                        saved_cnt += 1
+                    st.success(f"Сохранено {saved_cnt} файл(ов) в `{sel_cat_up}`!")
+
+                if st.button("📥 Докачать с Pixabay во все категории", key="btn_slib_populate"):
+                    p_slib = st.progress(0.0)
+                    s_slib = st.empty()
+                    cats = list(SCIENCE_CATEGORIES.keys())
+                    total_added = 0
+                    for ci, ck in enumerate(cats):
+                        total_added += slib_ui.populate_category(
+                            ck, target_videos=5, target_images=3,
+                            progress_cb=lambda m: s_slib.text(m)
+                        )
+                        p_slib.progress((ci + 1) / len(cats))
+                    st.success(f"Готово! Добавлено {total_added} новых файлов с Pixabay.")
+                    st.rerun()
 
         with c_tts_flag:
             auto_include_tts = st.checkbox(
