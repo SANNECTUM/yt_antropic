@@ -14,6 +14,7 @@ from modules.packaging_generator import PackagingGenerator
 from modules.article_parser import ArticleParser
 from modules.audio_aligner import AudioSceneAligner
 from modules.pexels_downloader import PexelsDownloader
+from modules.pixabay_downloader import PixabayDownloader
 from modules.timeline_builder import TimelineBuilder
 from modules.scene_parser import save_scenes
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageOps, ImageEnhance
@@ -292,7 +293,7 @@ class VideoPipelineRunner:
         tl_builder = TimelineBuilder(self.pm.project_dir)
         final_video_path = self.pm.project_dir / "final_video.mp4"
 
-        if visual_mode == "pexels":
+        if visual_mode in ("pexels", "pixabay_pexels", "pixabay"):
             if progress_callback:
                 progress_callback(0.50, f"Шаг {cur_step}/{total_steps}: Точная нарезка сцен под реальный голос...")
 
@@ -307,10 +308,12 @@ class VideoPipelineRunner:
             save_scenes(aligned_scenes, self.pm.project_dir)
             tl_builder.save_timeline(aligned_scenes)
 
-            # 2. Генерируем лаконичные 2-3 словные теги для Pexels
+            # 2. Генерируем лаконичные 2-3 словные теги для Pixabay / Pexels
             if progress_callback:
                 progress_callback(0.56, f"Шаг {cur_step}/{total_steps}: Генерация B-roll запросов под сцены...")
             px_downloader = PexelsDownloader()
+            pb_downloader = PixabayDownloader()
+            use_pixabay = pb_downloader.is_configured() and visual_mode in ("pixabay_pexels", "pixabay")
             queries = px_downloader.generate_broll_queries(
                 [s.text for s in aligned_scenes],
                 style_context=topic
@@ -319,17 +322,25 @@ class VideoPipelineRunner:
                 if i < len(queries):
                     s.search_query = queries[i]
 
-            # 3. Автопилот стоковых ВИДЕО (Pexels -> Mixkit HD без водяных знаков):
+            # 3. Автопилот стоковых ВИДЕО (Pixabay + Pexels -> Mixkit HD без водяных знаков):
             # Строго живые MP4 видео БЕЗ водяных знаков и БЕЗ повторений!
             if progress_callback:
-                progress_callback(0.62, f"Шаг {cur_step}/{total_steps}: Автопилот скачивает уникальные HD-видео (без водяных знаков)...")
+                progress_callback(0.62, f"Шаг {cur_step}/{total_steps}: Автопилот скачивает уникальные HD-видео (Pixabay + Pexels)...")
 
             used_ids = set()
-            fallback_topics = [
-                "thinking", "office", "writing", "desk", "city", "nature",
-                "technology", "science", "book", "coffee", "night", "business",
-                "workspace", "light", "abstract", "minimal", "rain", "sunset"
-            ]
+            is_exomir = any(k in (genre + " " + topic).lower() for k in ("экзомир", "динозавр", "неандертал", "земл", "палеонт", "dinosaur"))
+            fallback_topics = (
+                [
+                    "dinosaur", "volcano", "jungle", "cave", "ocean", "glacier",
+                    "prehistoric forest", "earth space", "lightning storm", "fossil", "desert", "waterfall"
+                ]
+                if is_exomir
+                else [
+                    "thinking", "office", "writing", "desk", "city", "nature",
+                    "technology", "science", "book", "coffee", "night", "business",
+                    "workspace", "light", "abstract", "minimal", "rain", "sunset"
+                ]
+            )
             fb_idx = 0
             total_sc = len(aligned_scenes)
 
@@ -346,8 +357,13 @@ class VideoPipelineRunner:
                     s.visual_path = f"visuals/{dest_file.name}"
                     continue
 
-                # Попытка 2: Поиск уникального видео (Pexels + авто-переключение на Mixkit HD)
-                vids = px_downloader.search_videos(q, limit=8)
+                # Попытка 2: Поиск уникального видео (Pixabay + Pexels)
+                vids = []
+                if use_pixabay:
+                    vids.extend(pb_downloader.search_videos(q, limit=6))
+                if visual_mode != "pixabay" or not vids:
+                    vids.extend(px_downloader.search_videos(q, limit=6))
+
                 chosen = None
                 for v in vids:
                     v_id = v.get("id") or v.get("download_url")
@@ -356,12 +372,14 @@ class VideoPipelineRunner:
                         used_ids.add(v_id)
                         break
 
-                # Попытка 3: Если по узкому запросу не нашлось нового уникального видео — берём из тематического пула Mixkit HD
+                # Попытка 3: Если по узкому запросу не нашлось нового уникального видео — берём из тематического пула (Pixabay / Mixkit)
                 if not chosen:
                     for _ in range(3):
                         fb_q = fallback_topics[fb_idx % len(fallback_topics)]
                         fb_idx += 1
-                        fb_vids = px_downloader.search_mixkit_videos(fb_q, limit=12)
+                        fb_vids = pb_downloader.search_videos(fb_q, limit=8) if use_pixabay else []
+                        if not fb_vids:
+                            fb_vids = px_downloader.search_mixkit_videos(fb_q, limit=12)
                         for v in fb_vids:
                             v_id = v.get("id") or v.get("download_url")
                             if v_id not in used_ids:
@@ -371,8 +389,14 @@ class VideoPipelineRunner:
                         if chosen:
                             break
 
-                if chosen and px_downloader.download_video_file(chosen["download_url"], dest_file):
-                    s.visual_path = f"visuals/{dest_file.name}"
+                if chosen:
+                    dl_ok = (
+                        pb_downloader.download_file(chosen["download_url"], dest_file)
+                        if chosen.get("source") == "pixabay"
+                        else px_downloader.download_video_file(chosen["download_url"], dest_file)
+                    )
+                    if dl_ok:
+                        s.visual_path = f"visuals/{dest_file.name}"
 
             save_scenes(aligned_scenes, self.pm.project_dir)
             tl_builder.save_timeline(aligned_scenes)

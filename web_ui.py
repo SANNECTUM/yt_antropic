@@ -144,6 +144,18 @@ with st.sidebar:
         config.GEMINI_API_KEY = key_input.strip()
         os.environ["GEMINI_API_KEY"] = key_input.strip()
         st.session_state["user_gemini_key"] = key_input.strip()
+
+    pb_key_input = st.text_input(
+        "🎬 Pixabay API Ключ (для видео/фото):",
+        value=config.PIXABAY_API_KEY or st.session_state.get("user_pixabay_key", ""),
+        type="password",
+        key="pixabay_key_input_sidebar",
+        help="Бесплатный ключ на https://pixabay.com/api/docs/ — включает парсер HD/4K видео и фото Pixabay (динозавры, природа, космос)."
+    )
+    if pb_key_input and pb_key_input.strip() != config.PIXABAY_API_KEY:
+        config.PIXABAY_API_KEY = pb_key_input.strip()
+        os.environ["PIXABAY_API_KEY"] = pb_key_input.strip()
+        st.session_state["user_pixabay_key"] = pb_key_input.strip()
         st.rerun()
         
     available_models = [
@@ -203,6 +215,7 @@ with tab_autopilot:
     with c_ap2:
         genre_list = [
             "Детективное расследование / True Crime",
+            "Палеонтология, динозавры, Земля и неандертальцы (в стиле ЭкзоМир)",
             "Бизнес, деньги и крах корпораций (в стиле Magnates Media)",
             "Наука, космос и будущее (в стиле Kurzgesagt / Veritasium)",
             "Историческая документалистика (в стиле Lemmino)",
@@ -218,11 +231,15 @@ with tab_autopilot:
         with c_vis_cfg:
             auto_vis_mode = st.radio(
                 "Визуальный ряд:",
-                ["🎬 Pexels B-Roll (живые видеоклипы без повторов)", "🎨 AI-иллюстрации (16:9)"],
+                [
+                    "🎬 Pixabay + Pexels B-Roll (HD/4K видео — для ЭкзоМир / науки / расследований)",
+                    "🎬 Только Pexels B-Roll (живые видеоклипы без повторов)",
+                    "🎨 AI-иллюстрации (16:9)"
+                ],
                 index=0,
                 key="auto_vis_mode_radio"
             )
-            vis_mode_code = "pexels" if "Pexels" in auto_vis_mode else "ai_images"
+            vis_mode_code = "pixabay_pexels" if "Pixabay" in auto_vis_mode else ("pexels" if "Pexels" in auto_vis_mode else "ai_images")
 
         with c_tts_flag:
             auto_include_tts = st.checkbox(
@@ -716,8 +733,11 @@ with tab_stepwise:
                     st.rerun()
 
                 if download_all_btn:
+                    from modules.pixabay_downloader import PixabayDownloader
                     px_downloader = PexelsDownloader(proxy=custom_proxy_val or None)
-                    p_bar = st.progress(0, text="Запуск автопилота Pexels...")
+                    pb_downloader = PixabayDownloader(proxy=custom_proxy_val or None)
+                    use_pb = pb_downloader.is_configured()
+                    p_bar = st.progress(0, text="Запуск автопилота B-Roll (Pixabay + Pexels)..." if use_pb else "Запуск автопилота Pexels...")
 
                     # Автоматически генерируем теги из художественных описаний, если они еще не созданы
                     need_tags = any(not s.search_query.strip() or s.search_query.strip() == "cinematic documentary" for s in scenes_sw)
@@ -754,13 +774,18 @@ with tab_stepwise:
                             continue
 
                         q = s.search_query.strip() or "cinematic documentary"
-                        p_bar.progress(int((idx + 1) / total_sc * 100), text=f"Сцена {s.index}/{total_sc}: автопоиск Pexels: '{q}'...")
+                        p_bar.progress(int((idx + 1) / total_sc * 100), text=f"Сцена {s.index}/{total_sc}: автопоиск B-Roll: '{q}'...")
 
-                        vids = px_downloader.search_videos(q, limit=5)
+                        vids = []
+                        if use_pb:
+                            vids.extend(pb_downloader.search_videos(q, limit=5))
+                        vids.extend(px_downloader.search_videos(q, limit=5))
                         if not vids:
                             simple_q = " ".join(q.split()[:2])
                             if simple_q != q:
-                                vids = px_downloader.search_videos(simple_q, limit=3)
+                                if use_pb:
+                                    vids.extend(pb_downloader.search_videos(simple_q, limit=3))
+                                vids.extend(px_downloader.search_videos(simple_q, limit=3))
 
                         if vids:
                             all_cached_cand[str(s.index)] = vids
@@ -776,7 +801,11 @@ with tab_stepwise:
                                 chosen_vid = vids[0]
 
                             p_bar.progress(int((idx + 1) / total_sc * 100), text=f"Сцена {s.index}/{total_sc}: скачивание уникального видео (1080p MP4)...")
-                            ok = px_downloader.download_video_file(chosen_vid["download_url"], dest_file)
+                            ok = (
+                                pb_downloader.download_file(chosen_vid["download_url"], dest_file)
+                                if chosen_vid.get("source") == "pixabay"
+                                else px_downloader.download_video_file(chosen_vid["download_url"], dest_file)
+                            )
                             if ok:
                                 s.visual_path = rel_path
                                 success_count += 1
