@@ -15,6 +15,7 @@ from modules.article_parser import ArticleParser
 from modules.audio_aligner import AudioSceneAligner
 from modules.pexels_downloader import PexelsDownloader
 from modules.pixabay_downloader import PixabayDownloader
+from modules.motion_graphics import MotionGraphicsRenderer, extract_motion_cues_with_positions
 from modules.timeline_builder import TimelineBuilder
 from modules.scene_parser import save_scenes
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageOps, ImageEnhance
@@ -380,9 +381,35 @@ class VideoPipelineRunner:
             fb_idx = 0
             total_sc = len(aligned_scenes)
 
+            # Распределяем запланированные в сценарии сцены [МОУШН-ГРАФИКА: ...] по таймлайну
+            motion_cues = extract_motion_cues_with_positions(script_text)
+            motion_map: Dict[int, Dict[str, Any]] = {}
+            if motion_cues and total_sc > 0:
+                for cue in motion_cues:
+                    t_idx = min(total_sc - 1, max(0, int(round(cue["pos_ratio"] * (total_sc - 1)))))
+                    while (t_idx in motion_map or (t_idx - 1) in motion_map) and t_idx + 1 < total_sc:
+                        t_idx += 1
+                    if t_idx not in motion_map:
+                        motion_map[t_idx] = cue
+            mg_renderer = MotionGraphicsRenderer(resolution=(1280, 720), fps=30) if motion_map else None
+
             for idx, s in enumerate(aligned_scenes):
                 dest_file = self.pm.visuals_dir / f"scene_{s.index:03d}.mp4"
                 q = s.search_query.strip() or "cinematic documentary"
+
+                if idx in motion_map and mg_renderer is not None:
+                    cue = motion_map[idx]
+                    if progress_callback:
+                        p = 0.62 + 0.16 * ((idx + 1) / max(total_sc, 1))
+                        progress_callback(p, f"Кадр {idx+1}/{total_sc}: Моушн-графика ({cue['type']})...")
+                    try:
+                        sc_dur = max(4.5, float(getattr(s, "duration", 8.0) or 8.0))
+                        mg_renderer.render_from_cue(cue, duration=sc_dur, output_path=dest_file)
+                        s.visual_path = f"visuals/{dest_file.name}"
+                        s.search_query = f"[MOTION] {cue['type']}"
+                        continue
+                    except Exception as mg_err:
+                        print(f"[MotionGraphics] Ошибка рендера кадра {idx+1}, переключение на B-Roll: {mg_err}")
 
                 if progress_callback:
                     p = 0.62 + 0.16 * ((idx + 1) / max(total_sc, 1))
