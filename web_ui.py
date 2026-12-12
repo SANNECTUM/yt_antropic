@@ -250,14 +250,37 @@ with tab_autopilot:
             )
             if auto_include_tts:
                 from modules.coqui_tts_client import CoquiTTSClient
+                from modules.voicestudio_client import VoiceStudioClient
+                vs_cli = VoiceStudioClient()
+                is_vs_avail = vs_cli.is_running()
                 is_xtts_avail = CoquiTTSClient().is_running()
                 c_eng, c_vc = st.columns(2)
                 with c_eng:
-                    tts_opts = ["⚡ Edge TTS (Облако/Быстро)", "🎙️ Coqui XTTS (RTX 4060 Ti)", "🌟 Google Gemini"]
-                    def_tts_idx = 1 if is_xtts_avail else 0
+                    tts_opts = [
+                        "🎙️ VoiceStudio (OmniVoice • RTX 4060 Ti)",
+                        "🎙️ Coqui XTTS (RTX 4060 Ti)",
+                        "🌟 Google Gemini",
+                        "⚡ Edge TTS (Резервный)",
+                    ]
+                    def_tts_idx = 0 if is_vs_avail else (1 if is_xtts_avail else 3)
                     pipeline_engine = st.radio("Движок:", tts_opts, index=def_tts_idx, key="auto_eng_rad")
                 with c_vc:
-                    if "Coqui" in pipeline_engine:
+                    if "VoiceStudio" in pipeline_engine:
+                        engine_code = "voicestudio"
+                        vs_voices = vs_cli.list_available_voices() if is_vs_avail else []
+                        if vs_voices:
+                            chosen_vi = st.selectbox(
+                                "Голос VoiceStudio:",
+                                range(len(vs_voices)),
+                                index=0,
+                                format_func=lambda i: f"🎙️ {vs_voices[i]['title']}",
+                                key="auto_vs_v"
+                            )
+                            voice_id = vs_voices[chosen_vi]["id"]
+                        else:
+                            voice_id = "0a6c4b20"
+                            st.warning("🟡 Запустите VoiceStudio (:3900) для локальной озвучки.")
+                    elif "Coqui" in pipeline_engine:
                         engine_code = "coqui"
                         voice_id = "milo_confident_narrator.wav"
                         st.caption("🎙️ F5-TTS Russian v4 на RTX 4060 Ti (чистый дикторский голос)")
@@ -270,8 +293,8 @@ with tab_autopilot:
                         voice_id = pipeline_voice.split()[0]
                         engine_code = "gemini"
             else:
-                engine_code = "edge"
-                voice_id = "ru-RU-DmitryNeural"
+                engine_code = "voicestudio"
+                voice_id = "0a6c4b20"
 
     btn_run_autopilot = st.button("🚀 СОЗДАТЬ ПОЛНОЕ ВИДЕО В 1 КЛИК (АВТОПИЛОТ)", type="primary", use_container_width=True, key="btn_run_autopilot")
 
