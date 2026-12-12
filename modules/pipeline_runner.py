@@ -259,17 +259,53 @@ class VideoPipelineRunner:
                     p = 0.28 + 0.16 * (cur / tot)
                     progress_callback(p, f"Озвучка: блок {cur}/{tot}...")
 
-            try:
-                tts.synthesize_to_file(clean_voiceover, audio_path, progress_callback=on_tts_prog)
-            except Exception as tts_err:
-                from modules.coqui_tts_client import CoquiTTSClient
-                if tts_engine != "coqui" and CoquiTTSClient().is_running():
-                    if progress_callback:
-                        progress_callback(0.28, "⚠️ Облачный TTS недоступен — автоматическое переключение на локальный F5-TTS (RTX 4060 Ti)...")
-                    tts_fallback = TTSSynthesizer(voice="milo_confident_narrator.wav", engine="coqui", concurrency=1)
-                    tts_fallback.synthesize_to_file(clean_voiceover, audio_path, progress_callback=on_tts_prog)
+            if tts_engine == "voicestudio":
+                from modules.voicestudio_client import VoiceStudioClient
+                vs_cli = VoiceStudioClient()
+                if vs_cli.is_running():
+                    vs_cli.synthesize_to_file(
+                        text=clean_voiceover,
+                        output_path=audio_path,
+                        voice_sample_name=tts_voice,
+                        language="ru",
+                        speed=0.98,
+                        num_step=16,
+                        denoise=False,
+                        resume_cache=True,
+                        progress_callback=on_tts_prog,
+                    )
                 else:
-                    raise tts_err
+                    raise RuntimeError("VoiceStudio (:3900) не запущен.")
+            else:
+                try:
+                    tts.synthesize_to_file(clean_voiceover, audio_path, progress_callback=on_tts_prog)
+                except Exception as tts_err:
+                    from modules.coqui_tts_client import CoquiTTSClient
+                    from modules.voicestudio_client import VoiceStudioClient
+                    vs_fb = VoiceStudioClient()
+                    if vs_fb.is_running():
+                        if progress_callback:
+                            progress_callback(0.28, "⚠️ Облачный TTS недоступен — автоматическое переключение на локальный VoiceStudio (RTX 4060 Ti)...")
+                        vs_voices = vs_fb.list_available_voices()
+                        fb_vid = vs_voices[0]["id"] if vs_voices else "narrator_whisper_baritone"
+                        vs_fb.synthesize_to_file(
+                            text=clean_voiceover,
+                            output_path=audio_path,
+                            voice_sample_name=fb_vid,
+                            language="ru",
+                            speed=0.98,
+                            num_step=16,
+                            denoise=False,
+                            resume_cache=True,
+                            progress_callback=on_tts_prog,
+                        )
+                    elif tts_engine != "coqui" and CoquiTTSClient().is_running():
+                        if progress_callback:
+                            progress_callback(0.28, "⚠️ Облачный TTS недоступен — автоматическое переключение на локальный F5-TTS (RTX 4060 Ti)...")
+                        tts_fallback = TTSSynthesizer(voice="milo_confident_narrator.wav", engine="coqui", concurrency=1)
+                        tts_fallback.synthesize_to_file(clean_voiceover, audio_path, progress_callback=on_tts_prog)
+                    else:
+                        raise tts_err
             from modules.audio_aligner import get_audio_duration
             audio_dur = get_audio_duration(audio_path)
             if audio_dur <= 0:
