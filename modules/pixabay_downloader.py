@@ -160,7 +160,7 @@ class PixabayDownloader:
         try:
             dest_path.parent.mkdir(parents=True, exist_ok=True)
             sess = self._get_session()
-            resp = sess.get(url, timeout=45)
+            resp = sess.get(url, timeout=120)
             if resp.status_code == 200 and len(resp.content) > 10000:
                 dest_path.write_bytes(resp.content)
                 return True
