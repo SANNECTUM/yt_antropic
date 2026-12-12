@@ -464,6 +464,10 @@ class TTSSynthesizer:
         if not chunks:
             raise ValueError("Не удалось сформировать фрагменты для озвучки.")
 
+        # Microsoft Edge-TTS блокирует параллельные запросы с одного IP ('No audio was received') — делаем последовательно
+        if self.engine == "edge":
+            self.concurrency = 1
+
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         try:
