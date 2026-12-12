@@ -205,14 +205,16 @@ class TTSSynthesizer:
                 current_voice = "ru-RU-SvetlanaNeural"
 
             try:
-                communicate = edge_tts.Communicate(
+                comm_kwargs = dict(
                     text=clean_text,
                     voice=current_voice,
                     rate=self.rate,
-                    boundary="WordBoundary",
                     connect_timeout=15,
-                    receive_timeout=45
+                    receive_timeout=45,
                 )
+                if attempt == 0:
+                    comm_kwargs["boundary"] = "WordBoundary"
+                communicate = edge_tts.Communicate(**comm_kwargs)
                 async def _read_stream() -> bytes:
                     buf = bytearray()
                     async for message in communicate.stream():
@@ -228,6 +230,14 @@ class TTSSynthesizer:
                     raise RuntimeError("Сервер не вернул аудиоданные (0 байт).")
             except Exception as e:
                 last_error = e
+                # Если сервер отклонил длинный фрагмент ('No audio was received') — делим пополам
+                if "no audio was received" in str(e).lower() and len(clean_text) > 180:
+                    mid = len(clean_text) // 2
+                    split_pos = max(clean_text.rfind(". ", 0, mid + 60), clean_text.rfind(" ", 0, mid + 30))
+                    if split_pos > 40:
+                        left_bytes = await self._synthesize_chunk_with_retry(clean_text[:split_pos + 1], max_retries=max_retries)
+                        right_bytes = await self._synthesize_chunk_with_retry(clean_text[split_pos + 1:], max_retries=max_retries)
+                        return left_bytes + right_bytes
                 backoff = 2.0 * (attempt + 1)
                 await asyncio.sleep(backoff)
 
@@ -449,7 +459,8 @@ class TTSSynthesizer:
                 progress_callback=progress_callback
             )
 
-        chunks = self.split_into_chunks(cleaned_text, max_chars=self.chunk_size)
+        effective_max_chars = min(self.chunk_size, 380) if self.engine == "edge" else self.chunk_size
+        chunks = self.split_into_chunks(cleaned_text, max_chars=effective_max_chars)
         if not chunks:
             raise ValueError("Не удалось сформировать фрагменты для озвучки.")
 
