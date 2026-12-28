@@ -162,6 +162,26 @@ def _build_scene_script(scene_type: str, params: Dict[str, Any], transparent: bo
         self.play(Create(map_group), run_time=1.4)
         self.wait(2.2)
 """
+    elif scene_type == "QUESTIONS":
+        title = repr(str(params.get("title", "Главные вопросы выпуска")))
+        questions = params.get("questions", [
+            "1. Как изменилась бы жизнь в США?",
+            "2. Стал ли бы СССР вторым Китаем?",
+            "3. Что случилось бы с Европой и миром?",
+        ])
+        body = f"""
+        q_title = Text({title}, font_size=34, color=THEME["text"], weight=BOLD).to_edge(UP, buff=0.7)
+        self.play(FadeIn(q_title, shift=UP * 0.15))
+        questions = {repr(questions)}
+        q_group = VGroup()
+        for q in questions:
+            q_group.add(Text(str(q), font_size=24, color=THEME["burgundy"], weight=BOLD))
+        q_group.arrange(DOWN, aligned_edge=LEFT, buff=0.45).move_to(DOWN * 0.2)
+        for item in q_group:
+            self.play(FadeIn(item, shift=RIGHT * 0.2), run_time=0.7)
+            self.wait(0.4)
+        self.wait(2.0)
+"""
     else:  # TIMELINE по умолчанию
         title = repr(str(params.get("title", "Хронология событий")))
         events = params.get("events", [("1950", "Событие 1"), ("1960", "Событие 2"), ("1970", "Событие 3")])

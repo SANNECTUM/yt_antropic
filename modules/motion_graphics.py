@@ -311,6 +311,7 @@ class MotionGraphicsRenderer:
                 "CHAPTER": "CHAPTER",
                 "KPI": "CHAPTER",
                 "MAP": "MAP",
+                "QUESTIONS": "QUESTIONS",
             }
             manim_type = scene_map.get(cue_type.upper(), "TIMELINE")
             render_manim_scene(manim_type, params, str(output_path), quality="h")
