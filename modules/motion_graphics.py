@@ -298,9 +298,27 @@ class MotionGraphicsRenderer:
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         dur = max(3.0, float(duration))
-        total_frames = max(1, int(round(dur * self.fps)))
         cue_type = cue.get("type", "KPI")
         params = cue.get("params") or {}
+
+        try:
+            from modules.manim_graphics import render_manim_scene
+
+            scene_map = {
+                "TIMELINE": "TIMELINE",
+                "SCALE": "BAR_COMPARE",
+                "BAR_COMPARE": "BAR_COMPARE",
+                "CHAPTER": "CHAPTER",
+                "KPI": "CHAPTER",
+                "MAP": "MAP",
+            }
+            manim_type = scene_map.get(cue_type.upper(), "TIMELINE")
+            render_manim_scene(manim_type, params, str(output_path), quality="h")
+            return output_path
+        except Exception:
+            pass
+
+        total_frames = max(1, int(round(dur * self.fps)))
 
         cmd = [
             self.ff_exe, "-y",
